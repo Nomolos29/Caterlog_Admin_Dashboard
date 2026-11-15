@@ -1,0 +1,24 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  ADMIN_SESSION_COOKIE,
+  IMPERSONATION_COOKIE,
+  getAdminSessionFromCookies,
+  getClientIp,
+  recordAuditLog,
+} from "@/lib/auth";
+
+export async function POST(req: NextRequest) {
+  const session = await getAdminSessionFromCookies();
+  if (session) {
+    await recordAuditLog({
+      adminId: session.userId,
+      action: "ADMIN_LOGOUT",
+      ipAddress: getClientIp(req),
+    });
+  }
+
+  const res = NextResponse.json({ ok: true });
+  res.cookies.delete(ADMIN_SESSION_COOKIE);
+  res.cookies.delete(IMPERSONATION_COOKIE);
+  return res;
+}
