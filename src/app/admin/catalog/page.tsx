@@ -44,18 +44,36 @@ interface CatalogPayload {
 export default function AdminCatalogPage() {
   const [data, setData] = useState<CatalogPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    const res = await fetch("/api/admin/catalog");
+    if (res.ok) {
+      setData(await res.json());
+    }
+    setLoading(false);
+  }
 
   useEffect(() => {
-    async function load() {
-      setLoading(true);
-      const res = await fetch("/api/admin/catalog");
-      if (res.ok) {
-        setData(await res.json());
-      }
-      setLoading(false);
-    }
     load();
   }, []);
+
+  async function toggleModeration(
+    target: "PRODUCT" | "MARKET_BOOST" | "RESELLER_LISTING",
+    id: string,
+    active: boolean
+  ) {
+    const res = await fetch("/api/admin/catalog", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target, id, active }),
+    });
+    if (res.ok) {
+      setNotice(`Moderation updated (${target} -> ${active ? "Active" : "Paused"}).`);
+      load();
+    }
+  }
 
   if (loading) {
     return (
@@ -75,6 +93,15 @@ export default function AdminCatalogPage() {
           Master vendor SKUs, `ResellerProductListing` markup references, and geofenced `MarketBoostListing` wholesale suppliers.
         </p>
       </div>
+
+      {notice && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 flex items-center justify-between">
+          <span>{notice}</span>
+          <button onClick={() => setNotice(null)} className="underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Market Boost Subscriptions */}
       <section className="space-y-3">
@@ -98,9 +125,21 @@ export default function AdminCatalogPage() {
                     {m.baseCity}, {m.baseState} · {m.category}
                   </div>
                 </div>
-                <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                  {m.subscriptionPlan}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                    {m.subscriptionPlan}
+                  </span>
+                  <button
+                    onClick={() => toggleModeration("MARKET_BOOST", m.id, !m.isPublished)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                      m.isPublished
+                        ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    }`}
+                  >
+                    {m.isPublished ? "Unpublish" : "Publish"}
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-2 text-xs pt-2 border-t border-slate-100">
                 <div>
@@ -165,9 +204,16 @@ export default function AdminCatalogPage() {
                     +₦{r.markupNaira.toLocaleString()}
                   </td>
                   <td className="px-5 py-3.5">
-                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                      {r.isActive ? "ACTIVE" : "PAUSED"}
-                    </span>
+                    <button
+                      onClick={() => toggleModeration("RESELLER_LISTING", r.id, !r.isActive)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                        r.isActive
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-rose-50 hover:text-rose-700"
+                          : "bg-slate-100 border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"
+                      }`}
+                    >
+                      {r.isActive ? "ACTIVE (Pause)" : "PAUSED (Restore)"}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -198,6 +244,7 @@ export default function AdminCatalogPage() {
                 <th className="px-5 py-3">Primary Vendor</th>
                 <th className="px-5 py-3">Base Price</th>
                 <th className="px-5 py-3">Stock (Total / Reserved)</th>
+                <th className="px-5 py-3 text-right">Moderation</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -216,6 +263,18 @@ export default function AdminCatalogPage() {
                       {p.stockTotal}
                     </span>{" "}
                     <span className="text-slate-400">/ {p.stockReserved} reserved</span>
+                  </td>
+                  <td className="px-5 py-3.5 text-right">
+                    <button
+                      onClick={() => toggleModeration("PRODUCT", p.id, !p.isActive)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        p.isActive
+                          ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                          : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      }`}
+                    >
+                      {p.isActive ? "Pause SKU" : "Restore SKU"}
+                    </button>
                   </td>
                 </tr>
               ))}

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireAdminApi } from "@/lib/auth";
+import { recordAuditLog, requireAdminApi } from "@/lib/auth";
 import { koboToNairaNumber, serializeBigInt } from "@/lib/money";
 
 export async function GET(req: NextRequest) {
@@ -67,4 +67,67 @@ export async function GET(req: NextRequest) {
       })),
     })
   );
+}
+
+export async function PATCH(req: NextRequest) {
+  const auth = await requireAdminApi(req, { allowedRoles: ["SUPER_ADMIN"] });
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const body = await req.json();
+  const target = String(body.target ?? "");
+  const id = String(body.id ?? "");
+  const active = Boolean(body.active);
+
+  if (!id) {
+    return NextResponse.json({ error: "id is required" }, { status: 400 });
+  }
+
+  if (target === "PRODUCT") {
+    await prisma.product.update({
+      where: { id },
+      data: { isActive: active, updatedAt: new Date() },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      action: active ? "PRODUCT_RESTORED" : "PRODUCT_PAUSED",
+      reason: `Catalog moderation on product ${id}`,
+      ipAddress: auth.ipAddress,
+      metadata: { productId: id, isActive: active },
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (target === "MARKET_BOOST") {
+    await prisma.marketBoostListing.update({
+      where: { id },
+      data: { isPublished: active, updatedAt: new Date() },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      action: active ? "MARKET_BOOST_PUBLISHED" : "MARKET_BOOST_SUSPENDED",
+      reason: `Market Boost moderation on listing ${id}`,
+      ipAddress: auth.ipAddress,
+      metadata: { listingId: id, isPublished: active },
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (target === "RESELLER_LISTING") {
+    await prisma.resellerProductListing.update({
+      where: { id },
+      data: { isActive: active },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      action: active ? "RESELLER_LISTING_RESTORED" : "RESELLER_LISTING_PAUSED",
+      reason: `Reseller listing moderation on ${id}`,
+      ipAddress: auth.ipAddress,
+      metadata: { resellerListingId: id, isActive: active },
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  return NextResponse.json({ error: "Unsupported moderation target" }, { status: 400 });
 }

@@ -78,7 +78,7 @@ export async function POST(
     const newHash = await hashPassword(tempPassword);
     await prisma.user.update({
       where: { id },
-      data: { passwordHash: newHash, failedLoginAttempts: 0 },
+      data: { passwordHash: newHash, failedLoginAttempts: 0, mustChangePassword: true },
     });
     await recordAuditLog({
       adminId: auth.session.userId,
@@ -173,6 +173,29 @@ export async function POST(
       metadata: { previousTrustLevel: target.trustLevel, newTrustLevel: trustLevel },
     });
     return NextResponse.json({ ok: true, user: updated });
+  }
+
+  if (action === "RESET_2FA") {
+    await prisma.user.update({
+      where: { id },
+      data: {
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorBackupCodes: undefined,
+      },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: id,
+      action: "ADMIN_2FA_RESET",
+      reason: String(body.reason ?? "Super Admin reset 2FA for device re-enrollment"),
+      ipAddress: auth.ipAddress,
+      metadata: { email: target.email },
+    });
+    return NextResponse.json({
+      ok: true,
+      message: "2FA cleared. User will re-enroll on next login.",
+    });
   }
 
   return NextResponse.json({ error: "Unsupported action" }, { status: 400 });

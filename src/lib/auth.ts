@@ -145,12 +145,7 @@ export async function getAdminSessionFromCookies(): Promise<SessionPayload | nul
     },
   });
 
-  if (!user || !user.isActive || !isStaffRole(user.role)) {
-    return null;
-  }
-
-  // If the staff member has enabled 2FA, require a 2FA-verified session token
-  if (user.twoFactorEnabled && payload.twoFactorVerified !== true) {
+  if (!user || !user.isActive || !user.twoFactorEnabled || payload.twoFactorVerified !== true || !isStaffRole(user.role)) {
     return null;
   }
 
@@ -218,8 +213,8 @@ export async function requireAdminApi(
     return { ok: false, status: 401, error: "Account inactive or not found" };
   }
 
-  if (user.twoFactorEnabled && payload.twoFactorVerified !== true) {
-    return { ok: false, status: 401, error: "2FA verification required" };
+  if (!user.twoFactorEnabled || payload.twoFactorVerified !== true) {
+    return { ok: false, status: 401, error: "2FA-verified session required" };
   }
 
   if (!allowedRoles.includes(user.role)) {

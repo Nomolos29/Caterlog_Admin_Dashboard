@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import {
   Search,
   FileCode2,
@@ -12,7 +13,9 @@ import {
   ShieldAlert,
   ChevronLeft,
   ChevronRight,
+  Download,
 } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 
 interface OrderRow {
   id: string;
@@ -149,13 +152,57 @@ export default function AdminOrdersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Global Orders, Split Payments &amp; Manual Escrow Control
-        </h1>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Master transaction ledger with Vendor/Dropshipper/Courier/Caterlog split breakdown, Monnify webhook logs, and Super Admin escrow override controls.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Global Orders, Split Payments &amp; Manual Escrow Control
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Master transaction ledger with Vendor/Dropshipper/Courier/Caterlog split breakdown, Monnify webhook logs, and Super Admin escrow override controls.
+          </p>
+        </div>
+        <button
+          onClick={() =>
+            downloadCsv(
+              `caterlog-orders-${new Date().toISOString().slice(0, 10)}.csv`,
+              [
+                "Order Code",
+                "Channel",
+                "Status",
+                "Escrow Status",
+                "Vendor",
+                "Buyer Phone",
+                "Total (NGN)",
+                "Vendor Split (NGN)",
+                "Reseller Split (NGN)",
+                "Delivery Fee (NGN)",
+                "Platform Fee (NGN)",
+                "Gateway Ref",
+                "Created At",
+              ],
+              orders.map((o) => [
+                o.shortCode,
+                o.channel,
+                o.status,
+                o.escrowStatus,
+                o.vendor?.businessName ?? "",
+                o.customer?.whatsappPhone ?? "",
+                o.totalAmountNaira,
+                o.vendorSplitNaira,
+                o.resellerSplitNaira,
+                o.shippingFeeNaira,
+                o.platformFeeNaira,
+                o.gatewayRef ?? "",
+                o.createdAt,
+              ])
+            )
+          }
+          disabled={orders.length === 0}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer shrink-0"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Export CSV
+        </button>
       </div>
 
       {notice && (
@@ -270,9 +317,12 @@ export default function AdminOrdersPage() {
                 orders.map((o) => (
                   <tr key={o.id} className="hover:bg-slate-50/80 transition">
                     <td className="px-4 py-4 align-top">
-                      <div className="font-mono font-semibold text-slate-900 text-sm">
+                      <Link
+                        href={`/admin/orders/${o.id}`}
+                        className="font-mono font-bold text-emerald-700 hover:underline text-sm"
+                      >
                         {o.shortCode}
-                      </div>
+                      </Link>
                       <div className="text-[11px] font-medium text-indigo-600 mt-0.5">
                         {o.channel}
                       </div>

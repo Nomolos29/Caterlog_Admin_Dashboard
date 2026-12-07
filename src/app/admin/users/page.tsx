@@ -17,7 +17,9 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
 } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 
 interface UserRow {
   id: string;
@@ -59,6 +61,7 @@ const TRUST_LABELS: Record<number, { label: string; style: string }> = {
 export default function AdminUsersTablePage() {
   const router = useRouter();
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [scope, setScope] = useState<"platform" | "staff">("platform");
   const [adminRole, setAdminRole] = useState<string>("SUPER_ADMIN");
   const [q, setQ] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -88,6 +91,7 @@ export default function AdminUsersTablePage() {
     setLoading(true);
     try {
       const params = new URLSearchParams();
+      params.set("scope", scope);
       params.set("page", String(page));
       params.set("pageSize", "20");
       if (q) params.set("q", q);
@@ -106,7 +110,7 @@ export default function AdminUsersTablePage() {
     } finally {
       setLoading(false);
     }
-  }, [q, roleFilter, waFilter, trustFilter, page]);
+  }, [scope, q, roleFilter, waFilter, trustFilter, page]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -194,6 +198,16 @@ export default function AdminUsersTablePage() {
     setNewBusinessName("");
     setNewEmail("");
     setNewPhone("");
+    if (data.temporaryPassword) {
+      setNotice({
+        type: "ok",
+        text: `Staff account created! Temp password: ${data.temporaryPassword} — ${
+          data.emailStatus?.detail ?? "First-login password change + 2FA pop-up enabled."
+        }`,
+      });
+    } else {
+      setNotice({ type: "ok", text: "User account created and synced to database." });
+    }
     loadUsers();
   }
 
@@ -212,6 +226,32 @@ export default function AdminUsersTablePage() {
           <span className="rounded-lg bg-white border border-slate-200 px-3 py-1.5 font-medium text-slate-700 shadow-xs">
             Total Matched: <strong className="text-slate-900">{totalCount}</strong>
           </span>
+          <button
+            onClick={() =>
+              downloadCsv(
+                `caterlog-users-${new Date().toISOString().slice(0, 10)}.csv`,
+                ["Name", "Business", "Email", "Phone", "Role", "Status", "KYC", "Trust Level", "Subscription", "WhatsApp", "Logins"],
+                users.map((u) => [
+                  u.fullName,
+                  u.businessName ?? "",
+                  u.email,
+                  u.phone,
+                  u.role,
+                  u.isActive ? "Active" : "Suspended",
+                  u.kycStatus,
+                  `Level ${u.trustLevel}`,
+                  u.subscriptionTier ?? "FREE",
+                  u.whatsappStatus,
+                  u.loginCount,
+                ])
+              )
+            }
+            disabled={users.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-emerald-800 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
           {isSuperAdmin && (
             <button
               onClick={() => setShowCreateModal(true)}
@@ -241,6 +281,38 @@ export default function AdminUsersTablePage() {
           </button>
         </div>
       )}
+
+      {/* Platform Users vs Internal Staff Tabs */}
+      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        <button
+          onClick={() => {
+            setScope("platform");
+            setRoleFilter("");
+            setPage(1);
+          }}
+          className={`rounded-lg px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+            scope === "platform"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          Platform Users (Main App)
+        </button>
+        <button
+          onClick={() => {
+            setScope("staff");
+            setRoleFilter("");
+            setPage(1);
+          }}
+          className={`rounded-lg px-4 py-2 text-xs font-semibold transition cursor-pointer ${
+            scope === "staff"
+              ? "bg-slate-900 text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          Internal Admin Staff
+        </button>
+      </div>
 
       {/* Search & Filters */}
       <div className="flex flex-wrap items-center gap-3">
@@ -455,7 +527,33 @@ export default function AdminUsersTablePage() {
                               Login As
                             </button>
                           )}
-                          {isSuperAdmin && (
+                          <button
+            onClick={() =>
+              downloadCsv(
+                `caterlog-users-${new Date().toISOString().slice(0, 10)}.csv`,
+                ["Name", "Business", "Email", "Phone", "Role", "Status", "KYC", "Trust Level", "Subscription", "WhatsApp", "Logins"],
+                users.map((u) => [
+                  u.fullName,
+                  u.businessName ?? "",
+                  u.email,
+                  u.phone,
+                  u.role,
+                  u.isActive ? "Active" : "Suspended",
+                  u.kycStatus,
+                  `Level ${u.trustLevel}`,
+                  u.subscriptionTier ?? "FREE",
+                  u.whatsappStatus,
+                  u.loginCount,
+                ])
+              )
+            }
+            disabled={users.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-emerald-800 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
+          {isSuperAdmin && (
                             <>
                               <button
                                 onClick={() => quickAction(u, "RESET_PASSWORD")}

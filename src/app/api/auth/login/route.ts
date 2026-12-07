@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
-  ADMIN_SESSION_COOKIE,
   PENDING_2FA_COOKIE,
   getClientIp,
   isStaffRole,
-  recordAuditLog,
   signPendingTwoFactorToken,
-  signSessionToken,
   verifyPassword,
 } from "@/lib/auth";
 
@@ -99,73 +96,22 @@ export async function POST(req: NextRequest) {
 
     loginAttempts.delete(rateKey);
 
-    if (user.twoFactorEnabled) {
-      const pendingToken = await signPendingTwoFactorToken({
+    // Always issue short-lived pending_2fa cookie (15m for onboarding/2FA pop-ups)
+    const pendingToken = await signPendingTwoFactorToken(
+      {
         userId: user.id,
         email: user.email,
         role: user.role,
         fullName: user.fullName,
-      });
-
-      const res = NextResponse.json({
-        ok: true,
-        requiresTwoFactor: true,
-        user: {
-          id: user.id,
-          email: user.email,
-          fullName: user.fullName,
-          role: user.role,
-        },
-      });
-
-      res.cookies.set(PENDING_2FA_COOKIE, pendingToken, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-        path: "/",
-        maxAge: 60 * 10,
-      });
-
-      return res;
-    }
-
-    // 2FA not yet linked — let staff sign in directly and link 2FA from Settings
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        lastLoginAt: new Date(),
-        lastLoginIp: ip,
-        loginCount: { increment: 1 },
-        failedLoginAttempts: 0,
       },
-    });
-    await prisma.users.updateMany({
-      where: { userId: user.id },
-      data: {
-        lastLoginAt: new Date(),
-        loginCount: { increment: 1 },
-      },
-    });
-
-    await recordAuditLog({
-      adminId: user.id,
-      action: "ADMIN_LOGIN",
-      reason: "Signed in with password (2FA not yet linked)",
-      ipAddress: ip,
-      metadata: { email: user.email, role: user.role },
-    });
-
-    const sessionToken = await signSessionToken({
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      fullName: user.fullName,
-      twoFactorVerified: false,
-    });
+      "15m"
+    );
 
     const res = NextResponse.json({
       ok: true,
-      requiresTwoFactor: false,
+      requiresPasswordChange: user.mustChangePassword,
+      requiresTwoFactorSetup: !user.twoFactorEnabled,
+      requiresTwoFactor: !user.mustChangePassword && user.twoFactorEnabled,
       user: {
         id: user.id,
         email: user.email,
@@ -174,12 +120,12 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    res.cookies.set(ADMIN_SESSION_COOKIE, sessionToken, {
+    res.cookies.set(PENDING_2FA_COOKIE, pendingToken, {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: 60 * 60 * 8,
+      maxAge: 60 * 15,
     });
 
     return res;

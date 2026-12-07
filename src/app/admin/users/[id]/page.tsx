@@ -42,6 +42,8 @@ interface UserProfilePayload {
     lastWebhookAt: string | null;
     monnifyAccountRef: string | null;
     kycStatus: string;
+    trustLevel?: number;
+    twoFactorEnabled?: boolean;
     createdAt: string;
   };
   vendor: {
@@ -133,13 +135,14 @@ export default function SingleUserProfilePage() {
   }, [loadProfile]);
 
   async function runAction(
-    action: "SUSPEND" | "REACTIVATE" | "RESET_PASSWORD" | "TEST_WHATSAPP"
+    action: "SUSPEND" | "REACTIVATE" | "RESET_PASSWORD" | "TEST_WHATSAPP" | "RESET_2FA" | "SET_TRUST_LEVEL",
+    extra?: Record<string, unknown>
   ) {
     setNotice(null);
     const res = await fetch(`/api/admin/users/${userId}/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, ...extra }),
     });
     const body = await res.json();
     if (!res.ok) {
@@ -319,6 +322,13 @@ export default function SingleUserProfilePage() {
           >
             <KeyRound className="h-3.5 w-3.5" />
             Reset Password
+          </button>
+          <button
+            onClick={() => runAction("RESET_2FA")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition cursor-pointer"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Reset 2FA
           </button>
           {user.isActive ? (
             <button
@@ -507,7 +517,36 @@ export default function SingleUserProfilePage() {
           <KvRow label="Settlement Bank" value={vendor?.settlementBankName ?? "—"} />
           <KvRow label="Settlement Account" value={vendor?.settlementAccountNum ?? "—"} mono />
           <KvRow label="Account Name" value={vendor?.settlementAccountName ?? "—"} />
+          <div className="py-2.5 flex items-center justify-between gap-4 text-xs">
+            <span className="text-slate-500">Trust &amp; Payout Tier</span>
+            <select
+              value={user.trustLevel ?? 0}
+              onChange={(e) =>
+                runAction("SET_TRUST_LEVEL", { trustLevel: Number(e.target.value) })
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900"
+            >
+              <option value={0}>Level 0 (Delivery Unlock)</option>
+              <option value={1}>Level 1 (Pickup Unlock)</option>
+              <option value={2}>Level 2 (Instant Split)</option>
+            </select>
+          </div>
           <KvRow label="Recent Withdrawals" value={`${payouts.length} recorded`} />
+          {payouts.length > 0 && (
+            <div className="pt-2 space-y-1.5">
+              {payouts.slice(0, 5).map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="font-mono text-slate-700">{p.reference}</span>
+                  <span className="font-semibold text-emerald-700">
+                    ₦{p.netAmountNaira.toLocaleString()} ({p.status})
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </DetailCard>
 
         <DetailCard title="Linked Storefront & Catalog" icon={Store}>

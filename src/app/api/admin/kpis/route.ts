@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdminApi } from "@/lib/auth";
 import { koboToNairaNumber } from "@/lib/money";
+import { normalizeSubscriptionTier, normalizeVendorRole } from "@/lib/tier-mapper";
 
 function getStartDate(range: string | null): Date | undefined {
   const now = new Date();
@@ -30,48 +31,33 @@ export async function GET(req: NextRequest) {
   const dateFilter = startDate ? { gte: startDate } : undefined;
 
   const [
-    totalUsers,
-    activeUsers,
-    suspendedUsers,
-    vendorUsers,
-    dropshipperUsers,
-    hybridUsers,
-    totalVendorsTable,
-    activeMarketBoost,
+    accountUsers,
+    vendors,
+    marketBoostListings,
     totalProducts,
     inStockProducts,
     outOfStockProducts,
     mirroredCatalogCount,
     resellerProductListingCount,
-    subscribersByTier,
-    subscriptionNgnSum,
     orders,
     paidTransactions,
     treasuryAgg,
     platformSetting,
   ] = await Promise.all([
-    prisma.user.count(),
-    prisma.user.count({ where: { isActive: true } }),
-    prisma.user.count({ where: { isActive: false } }),
-    prisma.user.count({ where: { role: "VENDOR" } }),
-    prisma.user.count({ where: { role: "DROPSHIPPER" } }),
-    prisma.user.count({ where: { role: "HYBRID" } }),
-    prisma.vendor.count(),
-    prisma.marketBoostListing.count({ where: { isPublished: true } }),
+    prisma.accountUser.findMany({
+      select: { id: true, lockedUntil: true, primaryVendorId: true },
+    }),
+    prisma.vendor.findMany({
+      select: { id: true, role: true },
+    }),
+    prisma.marketBoostListing.findMany({
+      select: { id: true, isPublished: true, subscriptionPlan: true },
+    }),
     prisma.product.count(),
     prisma.product.count({ where: { stockTotal: { gt: 0 }, isActive: true } }),
     prisma.product.count({ where: { stockTotal: { lte: 0 } } }),
     prisma.resellerCatalogMirror.count({ where: { status: "ACTIVE" } }),
     prisma.resellerProductListing.count({ where: { isActive: true } }),
-    prisma.user.groupBy({
-      by: ["subscriptionTier"],
-      where: { subscriptionStatus: "ACTIVE", subscriptionTier: { not: null } },
-      _count: { _all: true },
-    }),
-    prisma.user.aggregate({
-      where: { subscriptionStatus: "ACTIVE" },
-      _sum: { subscriptionPaidNgnKobo: true },
-    }),
     prisma.order.findMany({
       where: dateFilter ? { createdAt: dateFilter } : undefined,
       select: {
@@ -81,8 +67,6 @@ export async function GET(req: NextRequest) {
         totalAmountKobo: true,
         amountPaidKobo: true,
         platformFeeKobo: true,
-        vendorSplitKobo: true,
-        resellerSplitKobo: true,
       },
     }),
     prisma.paymentTransaction.aggregate({
@@ -97,6 +81,39 @@ export async function GET(req: NextRequest) {
     }),
     prisma.platformSetting.findUnique({ where: { id: "default" } }),
   ]);
+
+  const now = new Date();
+  const totalRegisteredUsers = accountUsers.length;
+  const suspendedUsers = accountUsers.filter(
+    (u) => u.lockedUntil && u.lockedUntil > now
+  ).length;
+  const activeUsers = totalRegisteredUsers - suspendedUsers;
+
+  let totalVendors = 0;
+  let totalDropshippers = 0;
+  let hybridUsers = 0;
+  for (const v of vendors) {
+    const nr = normalizeVendorRole(v.role);
+    if (nr === "DROPSHIPPER") totalDropshippers += 1;
+    else if (nr === "HYBRID") hybridUsers += 1;
+    else totalVendors += 1;
+  }
+
+  const tierMap: Record<string, number> = {
+    RESELLER_5: 0,
+    STANDARD_10: 0,
+    GROWTH_15: 0,
+    PRO_CONCIERGE_20: 0,
+  };
+  let activeMarketBoost = 0;
+  for (const mb of marketBoostListings) {
+    if (mb.isPublished) activeMarketBoost += 1;
+    const normalized = normalizeSubscriptionTier(mb.subscriptionPlan);
+    if (normalized) {
+      tierMap[normalized] += 1;
+    }
+  }
+  const totalActiveSubscribers = Object.values(tierMap).reduce((a, b) => a + b, 0);
 
   const paidStatuses = new Set([
     "PAID",
@@ -158,30 +175,15 @@ export async function GET(req: NextRequest) {
 
   const txSumKobo = paidTransactions._sum.amountPaidKobo ?? 0n;
   const effectiveGmvKobo = gmvKobo > 0n ? gmvKobo : txSumKobo;
-  const subRevenueKobo = subscriptionNgnSum._sum.subscriptionPaidNgnKobo ?? 0n;
-  const totalPlatformRevenueKobo = splitRevenueKobo + subRevenueKobo;
-
-  const tierMap: Record<string, number> = {
-    RESELLER_5: 0,
-    STANDARD_10: 0,
-    GROWTH_15: 0,
-    PRO_CONCIERGE_20: 0,
-  };
-  for (const row of subscribersByTier) {
-    if (row.subscriptionTier && row.subscriptionTier in tierMap) {
-      tierMap[row.subscriptionTier] = row._count._all;
-    }
-  }
-  const totalActiveSubscribers = Object.values(tierMap).reduce((a, b) => a + b, 0);
 
   return NextResponse.json({
     range,
     ecosystem: {
-      totalUsers,
+      totalUsers: totalRegisteredUsers,
       activeUsers,
       suspendedUsers,
-      totalVendors: Math.max(vendorUsers, totalVendorsTable),
-      totalDropshippers: dropshipperUsers,
+      totalVendors,
+      totalDropshippers,
       hybridUsers,
       activeMarketBoostSubscribers: activeMarketBoost,
       totalActiveSubscribers,
@@ -196,9 +198,9 @@ export async function GET(req: NextRequest) {
     },
     financials: {
       gmvNaira: koboToNairaNumber(effectiveGmvKobo),
-      platformRevenueNaira: koboToNairaNumber(totalPlatformRevenueKobo),
+      platformRevenueNaira: koboToNairaNumber(splitRevenueKobo),
       splitFeeRevenueNaira: koboToNairaNumber(splitRevenueKobo),
-      subscriptionRevenueNaira: koboToNairaNumber(subRevenueKobo),
+      subscriptionRevenueNaira: 0,
       escrowHeldNaira: koboToNairaNumber(escrowHeldKobo),
       escrowHeldCount,
       treasuryNgnConvertedNaira: koboToNairaNumber(

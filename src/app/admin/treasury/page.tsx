@@ -54,8 +54,8 @@ export default function SubscriptionsTreasuryPage() {
 
   const [provider, setProvider] = useState("YELLOW_CARD");
   const [network, setNetwork] = useState("TRC20");
-  const [ngnAmount, setNgnAmount] = useState("500000");
-  const [fxRate, setFxRate] = useState("1620");
+  const [ngnAmount, setNgnAmount] = useState("");
+  const [fxRate, setFxRate] = useState("");
   const [txHash, setTxHash] = useState("");
   const [error, setError] = useState<string | null>(null);
 

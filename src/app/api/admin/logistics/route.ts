@@ -96,7 +96,7 @@ export async function GET(req: NextRequest) {
       orderStatus: o.status,
       logisticsStatus,
       pickupWindow,
-      courierProvider: o.courierProvider ?? "SHIPBUBBLE",
+      courierProvider: o.courierProvider ?? "Unassigned",
       waybillNumber: o.waybillNumber,
       riderName: o.riderName,
       riderPhone: o.riderPhone,

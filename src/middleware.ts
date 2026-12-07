@@ -21,6 +21,7 @@ async function hasValidAdminToken(token: string | undefined): Promise<boolean> {
     const { payload } = await jwtVerify(token, getJwtSecret());
     return (
       payload.type === "admin_session" &&
+      payload.twoFactorVerified === true &&
       typeof payload.role === "string" &&
       STAFF_ROLES.has(payload.role)
     );

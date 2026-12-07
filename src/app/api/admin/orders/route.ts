@@ -88,22 +88,41 @@ export async function GET(req: NextRequest) {
   const resellerBps = BigInt(splitRule?.resellerShareBps ?? 1850);
   const platformBps = BigInt(splitRule?.platformFeeBps ?? 150);
 
+  const paidStatuses = new Set([
+    "PAID",
+    "PROCESSING",
+    "OUT_FOR_DELIVERY",
+    "FULFILLED",
+    "DELIVERED",
+  ]);
+
   const orders = rows.map((order) => {
-    const baseKobo =
-      order.amountPaidKobo > 0n ? order.amountPaidKobo : order.totalAmountKobo;
-    const isDropship = order.isDropship || Boolean(order.dropshipperUserId || order.dropshipperName);
-    const platformFeeKobo =
-      order.platformFeeKobo ?? (baseKobo * platformBps) / 10000n;
-    const resellerSplitKobo = isDropship
-      ? order.resellerSplitKobo ?? (order.resellerShareKobo > 0n ? order.resellerShareKobo : (baseKobo * resellerBps) / 10000n)
+    const isPaid = paidStatuses.has(order.status) || order.amountPaidKobo > 0n;
+    const baseKobo = isPaid
+      ? order.amountPaidKobo > 0n
+        ? order.amountPaidKobo
+        : order.totalAmountKobo
       : 0n;
-    const vendorSplitKobo =
-      order.vendorSplitKobo ??
-      (order.supplierShareKobo > 0n
-        ? order.supplierShareKobo
-        : isDropship
-        ? (baseKobo * supplierBps) / 10000n
-        : baseKobo - platformFeeKobo - order.shippingFeeKobo);
+    const isDropship =
+      order.isDropship || Boolean(order.dropshipperUserId || order.dropshipperName);
+    const platformFeeKobo = isPaid
+      ? order.platformFeeKobo ?? (baseKobo * platformBps) / 10000n
+      : 0n;
+    const resellerSplitKobo =
+      isPaid && isDropship
+        ? order.resellerSplitKobo ??
+          (order.resellerShareKobo > 0n
+            ? order.resellerShareKobo
+            : (baseKobo * resellerBps) / 10000n)
+        : 0n;
+    const vendorSplitKobo = isPaid
+      ? order.vendorSplitKobo ??
+        (order.supplierShareKobo > 0n
+          ? order.supplierShareKobo
+          : isDropship
+          ? (baseKobo * supplierBps) / 10000n
+          : baseKobo - platformFeeKobo - order.shippingFeeKobo)
+      : 0n;
 
     const latestTx =
       order.PaymentInvoice.flatMap((inv) => inv.PaymentTransaction)[0] ?? null;

@@ -661,6 +661,8 @@ model User {
   failedLoginAttempts      Int                      @default(0)
   twoFactorSecret          String?
   twoFactorEnabled         Boolean                  @default(false)
+  twoFactorBackupCodes     Json?
+  mustChangePassword       Boolean                  @default(false)
   trustLevel               Int                      @default(0)
   subscriptionTier         String?
   subscriptionStatus       String                   @default("FREE")
