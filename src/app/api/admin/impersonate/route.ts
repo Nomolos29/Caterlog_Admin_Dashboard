@@ -9,22 +9,41 @@ import {
 } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
-  const auth = await requireAdminApi(req, { allowSupportAgent: true });
+  const auth = await requireAdminApi(req, {
+    allowedRoles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
+  });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   const body = await req.json();
   const targetUserId = String(body.targetUserId ?? "");
-  const reason = String(body.reason ?? "Support diagnostics");
+  const reason = String(body.reason ?? "").trim();
 
   if (!targetUserId) {
     return NextResponse.json({ error: "targetUserId is required" }, { status: 400 });
+  }
+  if (reason.length < 4) {
+    return NextResponse.json(
+      { error: "A brief support reason (min 4 characters) is required for audit logging" },
+      { status: 400 }
+    );
   }
 
   const target = await prisma.user.findUnique({ where: { id: targetUserId } });
   if (!target) {
     return NextResponse.json({ error: "Target user not found" }, { status: 404 });
+  }
+
+  if (
+    target.role === "SUPER_ADMIN" ||
+    target.role === "SUPPORT_AGENT" ||
+    target.role === "FINANCE_OFFICER"
+  ) {
+    return NextResponse.json(
+      { error: "Cannot impersonate internal staff accounts" },
+      { status: 403 }
+    );
   }
 
   const token = await signImpersonationToken({
@@ -40,6 +59,7 @@ export async function POST(req: NextRequest) {
     adminId: auth.session.userId,
     targetUserId: target.id,
     action: "IMPERSONATE_START",
+    reason,
     ipAddress: auth.ipAddress,
     metadata: { reason, targetEmail: target.email, targetRole: target.role },
   });

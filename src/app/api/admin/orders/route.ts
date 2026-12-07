@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdminApi } from "@/lib/auth";
 import { koboToNairaNumber, serializeBigInt } from "@/lib/money";
-import type { OrderStatus, Prisma, SalesChannel } from "@prisma/client";
+import type { EscrowStatus, OrderStatus, Prisma, SalesChannel } from "@prisma/client";
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAdminApi(req, { allowSupportAgent: true });
+  const auth = await requireAdminApi(req, {
+    allowedRoles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+  });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
@@ -13,17 +15,20 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const q = (sp.get("q") ?? "").trim();
   const status = sp.get("status") as OrderStatus | null;
+  const escrowStatus = sp.get("escrowStatus") as EscrowStatus | null;
   const channel = sp.get("channel") as SalesChannel | null;
   const page = Math.max(1, Number(sp.get("page") ?? 1));
   const pageSize = Math.min(50, Math.max(1, Number(sp.get("pageSize") ?? 20)));
 
   const where: Prisma.OrderWhereInput = {};
   if (status) where.status = status;
+  if (escrowStatus) where.escrowStatus = escrowStatus;
   if (channel) where.channel = channel;
   if (q) {
     where.OR = [
       { shortCode: { contains: q, mode: "insensitive" } },
       { paymentTransactionRef: { contains: q, mode: "insensitive" } },
+      { waybillNumber: { contains: q, mode: "insensitive" } },
       { Customer: { whatsappPhone: { contains: q, mode: "insensitive" } } },
       { Vendor: { businessName: { contains: q, mode: "insensitive" } } },
     ];
@@ -71,7 +76,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.webhookEventLog.findMany({
       orderBy: { receivedAt: "desc" },
-      take: 100,
+      take: 150,
     }),
   ]);
 
@@ -84,11 +89,24 @@ export async function GET(req: NextRequest) {
   const platformBps = BigInt(splitRule?.platformFeeBps ?? 150);
 
   const orders = rows.map((order) => {
-    const baseKobo = order.amountPaidKobo > 0n ? order.amountPaidKobo : order.totalAmountKobo;
-    const vendorSplitKobo = order.vendorSplitKobo ?? (baseKobo * supplierBps) / 10000n;
-    const resellerSplitKobo = order.resellerSplitKobo ?? (baseKobo * resellerBps) / 10000n;
-    const platformFeeKobo = order.platformFeeKobo ?? (baseKobo * platformBps) / 10000n;
-    const latestTx = order.PaymentInvoice.flatMap((inv) => inv.PaymentTransaction)[0] ?? null;
+    const baseKobo =
+      order.amountPaidKobo > 0n ? order.amountPaidKobo : order.totalAmountKobo;
+    const isDropship = order.isDropship || Boolean(order.dropshipperUserId || order.dropshipperName);
+    const platformFeeKobo =
+      order.platformFeeKobo ?? (baseKobo * platformBps) / 10000n;
+    const resellerSplitKobo = isDropship
+      ? order.resellerSplitKobo ?? (order.resellerShareKobo > 0n ? order.resellerShareKobo : (baseKobo * resellerBps) / 10000n)
+      : 0n;
+    const vendorSplitKobo =
+      order.vendorSplitKobo ??
+      (order.supplierShareKobo > 0n
+        ? order.supplierShareKobo
+        : isDropship
+        ? (baseKobo * supplierBps) / 10000n
+        : baseKobo - platformFeeKobo - order.shippingFeeKobo);
+
+    const latestTx =
+      order.PaymentInvoice.flatMap((inv) => inv.PaymentTransaction)[0] ?? null;
     const whEvent = webhookByOrderId.get(order.id) ?? null;
 
     return serializeBigInt({
@@ -96,14 +114,20 @@ export async function GET(req: NextRequest) {
       shortCode: order.shortCode,
       channel: order.channel,
       status: order.status,
+      escrowStatus: order.escrowStatus,
+      escrowFrozenReason: order.escrowFrozenReason,
       createdAt: order.createdAt,
       paidAt: order.paidAt,
+      subtotalNaira: koboToNairaNumber(order.subtotalKobo),
+      shippingFeeNaira: koboToNairaNumber(order.shippingFeeKobo),
       totalAmountNaira: koboToNairaNumber(order.totalAmountKobo),
       amountPaidNaira: koboToNairaNumber(order.amountPaidKobo),
-      vendorSplitNaira: koboToNairaNumber(vendorSplitKobo),
+      refundedAmountNaira: koboToNairaNumber(order.refundedAmountKobo ?? 0n),
+      vendorSplitNaira: koboToNairaNumber(vendorSplitKobo > 0n ? vendorSplitKobo : 0n),
       resellerSplitNaira: koboToNairaNumber(resellerSplitKobo),
       platformFeeNaira: koboToNairaNumber(platformFeeKobo),
-      dropshipperName: order.dropshipperName ?? "Zee Closet Dropshipping (Mirrored)",
+      isDropship,
+      dropshipperName: order.dropshipperName ?? null,
       vendor: order.Vendor,
       customer: order.Customer,
       items: order.OrderItem,
@@ -140,6 +164,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     orders,
+    currentAdminRole: auth.session.role,
     pagination: {
       page,
       pageSize,

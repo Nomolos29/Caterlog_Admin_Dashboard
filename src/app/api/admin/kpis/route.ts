@@ -18,7 +18,9 @@ function getStartDate(range: string | null): Date | undefined {
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await requireAdminApi(req, { allowSupportAgent: true });
+  const auth = await requireAdminApi(req, {
+    allowedRoles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+  });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
@@ -41,16 +43,19 @@ export async function GET(req: NextRequest) {
     outOfStockProducts,
     mirroredCatalogCount,
     resellerProductListingCount,
+    subscribersByTier,
+    subscriptionNgnSum,
     orders,
     paidTransactions,
-    activeSplitRules,
+    treasuryAgg,
+    platformSetting,
   ] = await Promise.all([
-    prisma.users.count(),
-    prisma.users.count({ where: { isActive: true } }),
-    prisma.users.count({ where: { isActive: false } }),
-    prisma.users.count({ where: { role: "VENDOR" } }),
-    prisma.users.count({ where: { role: "DROPSHIPPER" } }),
-    prisma.users.count({ where: { role: "HYBRID" } }),
+    prisma.user.count(),
+    prisma.user.count({ where: { isActive: true } }),
+    prisma.user.count({ where: { isActive: false } }),
+    prisma.user.count({ where: { role: "VENDOR" } }),
+    prisma.user.count({ where: { role: "DROPSHIPPER" } }),
+    prisma.user.count({ where: { role: "HYBRID" } }),
     prisma.vendor.count(),
     prisma.marketBoostListing.count({ where: { isPublished: true } }),
     prisma.product.count(),
@@ -58,14 +63,26 @@ export async function GET(req: NextRequest) {
     prisma.product.count({ where: { stockTotal: { lte: 0 } } }),
     prisma.resellerCatalogMirror.count({ where: { status: "ACTIVE" } }),
     prisma.resellerProductListing.count({ where: { isActive: true } }),
+    prisma.user.groupBy({
+      by: ["subscriptionTier"],
+      where: { subscriptionStatus: "ACTIVE", subscriptionTier: { not: null } },
+      _count: { _all: true },
+    }),
+    prisma.user.aggregate({
+      where: { subscriptionStatus: "ACTIVE" },
+      _sum: { subscriptionPaidNgnKobo: true },
+    }),
     prisma.order.findMany({
       where: dateFilter ? { createdAt: dateFilter } : undefined,
       select: {
         id: true,
         status: true,
+        escrowStatus: true,
         totalAmountKobo: true,
         amountPaidKobo: true,
-        channel: true,
+        platformFeeKobo: true,
+        vendorSplitKobo: true,
+        resellerSplitKobo: true,
       },
     }),
     prisma.paymentTransaction.aggregate({
@@ -73,10 +90,12 @@ export async function GET(req: NextRequest) {
       _sum: { amountPaidKobo: true, settlementAmountKobo: true },
       _count: { id: true },
     }),
-    prisma.settlementSplitRule.findFirst({
-      where: { isActive: true },
-      orderBy: { createdAt: "desc" },
+    prisma.treasuryConversion.aggregate({
+      where: dateFilter ? { createdAt: dateFilter } : undefined,
+      _sum: { ngnAmountKobo: true, usdtAmount: true },
+      _count: { id: true },
     }),
+    prisma.platformSetting.findUnique({ where: { id: "default" } }),
   ]);
 
   const paidStatuses = new Set([
@@ -87,7 +106,9 @@ export async function GET(req: NextRequest) {
     "DELIVERED",
   ]);
   const pendingStatuses = new Set(["DRAFT", "PENDING_PAYMENT", "PARTIALLY_PAID"]);
-  const processingStatuses = new Set(["PAID", "PROCESSING", "OUT_FOR_DELIVERY"]);
+  const packingStatuses = new Set(["PAID", "PROCESSING"]);
+  const inTransitStatuses = new Set(["OUT_FOR_DELIVERY"]);
+  const deliveredStatuses = new Set(["FULFILLED", "DELIVERED"]);
   const cancelledStatuses = new Set([
     "CANCELLED",
     "RETURN_TO_ORIGIN",
@@ -95,44 +116,66 @@ export async function GET(req: NextRequest) {
     "REFUNDED",
   ]);
 
+  const feeBps = BigInt(platformSetting?.platformFeeBps ?? 150);
+
   let gmvKobo = 0n;
-  let fulfilledCount = 0;
+  let splitRevenueKobo = 0n;
+  let escrowHeldKobo = 0n;
+  let escrowHeldCount = 0;
+
   let pendingCount = 0;
-  let processingCount = 0;
+  let paidPackingCount = 0;
+  let inTransitCount = 0;
+  let deliveredCount = 0;
   let cancelledCount = 0;
 
   for (const order of orders) {
+    const paidBase =
+      order.amountPaidKobo > 0n ? order.amountPaidKobo : order.totalAmountKobo;
+
     if (paidStatuses.has(order.status)) {
-      gmvKobo += order.amountPaidKobo > 0n ? order.amountPaidKobo : order.totalAmountKobo;
+      gmvKobo += paidBase;
+      splitRevenueKobo +=
+        order.platformFeeKobo !== null
+          ? order.platformFeeKobo
+          : (paidBase * feeBps) / 10000n;
     }
-    if (order.status === "FULFILLED" || order.status === "DELIVERED") {
-      fulfilledCount += 1;
+
+    if (
+      order.escrowStatus === "HELD" ||
+      order.escrowStatus === "FROZEN_DISPUTE"
+    ) {
+      escrowHeldKobo += paidBase;
+      escrowHeldCount += 1;
     }
+
     if (pendingStatuses.has(order.status)) pendingCount += 1;
-    if (processingStatuses.has(order.status)) processingCount += 1;
-    if (cancelledStatuses.has(order.status)) cancelledCount += 1;
+    else if (packingStatuses.has(order.status)) paidPackingCount += 1;
+    else if (inTransitStatuses.has(order.status)) inTransitCount += 1;
+    else if (deliveredStatuses.has(order.status)) deliveredCount += 1;
+    else if (cancelledStatuses.has(order.status)) cancelledCount += 1;
   }
 
   const txSumKobo = paidTransactions._sum.amountPaidKobo ?? 0n;
   const effectiveGmvKobo = gmvKobo > 0n ? gmvKobo : txSumKobo;
+  const subRevenueKobo = subscriptionNgnSum._sum.subscriptionPaidNgnKobo ?? 0n;
+  const totalPlatformRevenueKobo = splitRevenueKobo + subRevenueKobo;
 
-  const platformFeeBps = BigInt(activeSplitRules?.platformFeeBps ?? 150);
-  const supplierShareBps = BigInt(activeSplitRules?.supplierShareBps ?? 8000);
-  const resellerShareBps = BigInt(activeSplitRules?.resellerShareBps ?? 1850);
-
-  const platformRevenueKobo = (effectiveGmvKobo * platformFeeBps) / 10000n;
-  const vendorPayoutsKobo = (effectiveGmvKobo * supplierShareBps) / 10000n;
-  const resellerMarkupsKobo = (effectiveGmvKobo * resellerShareBps) / 10000n;
+  const tierMap: Record<string, number> = {
+    RESELLER_5: 0,
+    STANDARD_10: 0,
+    GROWTH_15: 0,
+    PRO_CONCIERGE_20: 0,
+  };
+  for (const row of subscribersByTier) {
+    if (row.subscriptionTier && row.subscriptionTier in tierMap) {
+      tierMap[row.subscriptionTier] = row._count._all;
+    }
+  }
+  const totalActiveSubscribers = Object.values(tierMap).reduce((a, b) => a + b, 0);
 
   return NextResponse.json({
     range,
-    deltas: {
-      gmvDelta: "+18.4%",
-      revenueDelta: "+14.2%",
-      vendorPayoutDelta: "+19.1%",
-      resellerMarkupDelta: "+22.6%",
-      usersDelta: "+12.0%",
-    },
     ecosystem: {
       totalUsers,
       activeUsers,
@@ -141,32 +184,38 @@ export async function GET(req: NextRequest) {
       totalDropshippers: dropshipperUsers,
       hybridUsers,
       activeMarketBoostSubscribers: activeMarketBoost,
+      totalActiveSubscribers,
+      subscribersByTier: tierMap,
     },
     catalog: {
       totalProducts,
       inStockProducts,
       outOfStockProducts,
       mirroredListings: Math.max(resellerProductListingCount, mirroredCatalogCount),
-      resellerProductListingCount,
-      mirroredCatalogCount,
+      marketBoostPool: activeMarketBoost,
     },
     financials: {
-      gmvKobo: effectiveGmvKobo.toString(),
       gmvNaira: koboToNairaNumber(effectiveGmvKobo),
-      platformRevenueKobo: platformRevenueKobo.toString(),
-      platformRevenueNaira: koboToNairaNumber(platformRevenueKobo),
-      vendorPayoutsKobo: vendorPayoutsKobo.toString(),
-      vendorPayoutsNaira: koboToNairaNumber(vendorPayoutsKobo),
-      resellerMarkupsKobo: resellerMarkupsKobo.toString(),
-      resellerMarkupsNaira: koboToNairaNumber(resellerMarkupsKobo),
+      platformRevenueNaira: koboToNairaNumber(totalPlatformRevenueKobo),
+      splitFeeRevenueNaira: koboToNairaNumber(splitRevenueKobo),
+      subscriptionRevenueNaira: koboToNairaNumber(subRevenueKobo),
+      escrowHeldNaira: koboToNairaNumber(escrowHeldKobo),
+      escrowHeldCount,
+      treasuryNgnConvertedNaira: koboToNairaNumber(
+        treasuryAgg._sum.ngnAmountKobo ?? 0n
+      ),
+      treasuryUsdtTotal: treasuryAgg._sum.usdtAmount ?? 0,
+      treasuryConversionCount: treasuryAgg._count.id,
       verifiedTransactionsCount: paidTransactions._count.id,
+      platformFeeBps: platformSetting?.platformFeeBps ?? 150,
     },
     orders: {
-      totalOrders: orders.length,
-      fulfilledOrders: fulfilledCount,
-      pendingOrders: pendingCount,
-      processingOrders: processingCount,
-      cancelledOrders: cancelledCount,
+      totalCreated: orders.length,
+      pendingPayment: pendingCount,
+      paidAndPacking: paidPackingCount,
+      inTransit: inTransitCount,
+      deliveredCompleted: deliveredCount,
+      cancelledRto: cancelledCount,
     },
   });
 }

@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   Users,
   ShoppingBag,
-  FileText,
   ShieldAlert,
   ShieldCheck,
   UserCheck,
@@ -15,6 +14,11 @@ import {
   X,
   Activity,
   Layers,
+  LogOut,
+  Wifi,
+  Truck,
+  Coins,
+  Settings,
 } from "lucide-react";
 
 export interface AdminUserInfo {
@@ -31,12 +35,62 @@ export interface ImpersonationInfo {
   role: string;
 }
 
-const NAV_ITEMS = [
-  { href: "/admin", label: "Overview", icon: LayoutDashboard },
-  { href: "/admin/users", label: "Users", icon: Users },
-  { href: "/admin/orders", label: "Orders & Splits", icon: ShoppingBag },
-  { href: "/admin/catalog", label: "Catalog & Dropship", icon: Layers },
-  { href: "/admin/audit-logs", label: "Audit Logs", icon: FileText },
+interface NavItem {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: string[];
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    href: "/admin",
+    label: "360° Command Center",
+    icon: LayoutDashboard,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+  },
+  {
+    href: "/admin/users",
+    label: "User Directory",
+    icon: Users,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+  },
+  {
+    href: "/admin/channels",
+    label: "Social & Bot Health",
+    icon: Wifi,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
+  },
+  {
+    href: "/admin/orders",
+    label: "Orders & Escrow",
+    icon: ShoppingBag,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+  },
+  {
+    href: "/admin/logistics",
+    label: "Logistics & Pickups",
+    icon: Truck,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
+  },
+  {
+    href: "/admin/treasury",
+    label: "Subscriptions & USDT",
+    icon: Coins,
+    roles: ["SUPER_ADMIN", "FINANCE_OFFICER"],
+  },
+  {
+    href: "/admin/catalog",
+    label: "Catalog & Wholesale",
+    icon: Layers,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
+  },
+  {
+    href: "/admin/settings",
+    label: "Settings & Audit Log",
+    icon: Settings,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+  },
 ];
 
 export function AdminShell({
@@ -52,6 +106,10 @@ export function AdminShell({
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [exitingImp, setExitingImp] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
+  const canImpersonate = user.role === "SUPER_ADMIN" || user.role === "SUPPORT_AGENT";
 
   async function handleExitImpersonation() {
     setExitingImp(true);
@@ -61,16 +119,26 @@ export function AdminShell({
     setExitingImp(false);
   }
 
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/login");
+      router.refresh();
+    }
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F6FA] text-slate-900">
       {impersonation && (
-        <div className="sticky top-0 z-50 bg-amber-400 text-slate-950 px-4 py-2.5 shadow-md border-b border-amber-500/40">
+        <div className="sticky top-0 z-50 bg-red-600 text-white px-4 py-2.5 shadow-lg border-b border-red-700">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm font-semibold">
             <div className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0" />
               <span>
-                ⚠️ SUPER ADMIN IMPERSONATION MODE: Viewing as{" "}
-                <span className="underline decoration-slate-950/50">
+                ⚠️ SUPER ADMIN SUPPORT MODE: Viewing{" "}
+                <span className="underline decoration-white/60">
                   {impersonation.fullName}
                 </span>{" "}
                 ({impersonation.email})
@@ -79,16 +147,16 @@ export function AdminShell({
             <div className="flex items-center gap-2">
               <Link
                 href="/admin/impersonated"
-                className="rounded-lg bg-slate-950/10 hover:bg-slate-950/20 px-3 py-1 transition"
+                className="rounded-lg bg-white/15 hover:bg-white/25 px-3 py-1 transition"
               >
                 Open Workspace
               </Link>
               <button
                 onClick={handleExitImpersonation}
                 disabled={exitingImp}
-                className="rounded-lg bg-slate-950 text-amber-300 hover:bg-slate-900 px-3 py-1 transition cursor-pointer"
+                className="rounded-lg bg-white text-red-700 hover:bg-red-50 px-3 py-1 font-bold transition cursor-pointer"
               >
-                {exitingImp ? "Exiting..." : "Exit Impersonation"}
+                {exitingImp ? "Exiting..." : "Click Here to Exit"}
               </button>
             </div>
           </div>
@@ -112,7 +180,7 @@ export function AdminShell({
                   Caterlog
                 </div>
                 <div className="text-[10px] uppercase tracking-widest text-emerald-400 font-semibold">
-                  Super Admin
+                  Control Room
                 </div>
               </div>
             </Link>
@@ -125,16 +193,18 @@ export function AdminShell({
           </div>
 
           <div className="px-4 pt-5 pb-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-            Control Plane
+            Operations
           </div>
 
-          <nav className="px-3 space-y-1 flex-1">
-            {NAV_ITEMS.map((item) => {
+          <nav className="px-3 space-y-1 flex-1 overflow-y-auto">
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active =
                 item.href === "/admin"
                   ? pathname === "/" || pathname === "/admin"
-                  : pathname.startsWith(item.href);
+                  : pathname.startsWith(item.href) ||
+                    (item.href === "/admin/settings" &&
+                      pathname.startsWith("/admin/audit-logs"));
               return (
                 <Link
                   key={item.href}
@@ -156,33 +226,46 @@ export function AdminShell({
               );
             })}
 
-            <Link
-              href="/admin/impersonated"
-              onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition mt-2 ${
-                pathname.startsWith("/admin/impersonated")
-                  ? "bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30"
-                  : "text-slate-400 hover:text-amber-300 hover:bg-white/5"
-              }`}
-            >
-              <UserCheck className="h-4 w-4 shrink-0 text-amber-400" />
-              <span>Impersonation Tool</span>
-            </Link>
+            {canImpersonate && (
+              <Link
+                href="/admin/impersonated"
+                onClick={() => setMobileOpen(false)}
+                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition mt-2 ${
+                  pathname.startsWith("/admin/impersonated")
+                    ? "bg-red-500/20 text-red-200 ring-1 ring-red-400/40"
+                    : "text-slate-400 hover:text-red-300 hover:bg-white/5"
+                }`}
+              >
+                <UserCheck className="h-4 w-4 shrink-0 text-red-400" />
+                <span>Login As User</span>
+              </Link>
+            )}
           </nav>
 
           <div className="p-4 border-t border-white/10 space-y-3">
             <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-3 py-2 text-[11px] text-emerald-300">
               <Activity className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-              <span className="truncate font-medium">Neon PostgreSQL Live</span>
+              <span className="truncate font-medium">2FA Verified • Neon Live</span>
             </div>
             <div className="rounded-xl bg-white/5 border border-white/10 p-3">
               <div className="text-xs font-semibold text-white truncate">
                 {user.fullName}
               </div>
               <div className="text-[11px] text-slate-400 truncate">{user.email}</div>
-              <span className="mt-2 inline-flex items-center rounded-md bg-emerald-400/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                {user.role}
-              </span>
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center rounded-md bg-emerald-400/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  {user.role}
+                </span>
+                <button
+                  onClick={handleSignOut}
+                  disabled={signingOut}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-rose-500/20 hover:text-rose-200 px-2 py-1 text-[11px] font-medium text-slate-300 transition cursor-pointer disabled:opacity-50"
+                  title="Sign out"
+                >
+                  <LogOut className="h-3 w-3" />
+                  {signingOut ? "..." : "Sign out"}
+                </button>
+              </div>
             </div>
           </div>
         </aside>
@@ -203,7 +286,7 @@ export function AdminShell({
                   Caterlog Super Admin Control Plane
                 </span>
                 <span className="hidden sm:inline text-slate-400">
-                  • Direct Access Mode
+                  • 2FA Protected ({user.role})
                 </span>
               </div>
             </div>
@@ -211,6 +294,16 @@ export function AdminShell({
               <span className="hidden md:inline rounded-full bg-slate-100 border border-slate-200 px-3 py-1 font-medium text-slate-700">
                 {user.email}
               </span>
+              <button
+                onClick={handleSignOut}
+                disabled={signingOut}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition cursor-pointer disabled:opacity-50"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {signingOut ? "Signing out..." : "Sign Out"}
+                </span>
+              </button>
             </div>
           </header>
 

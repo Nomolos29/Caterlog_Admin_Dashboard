@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import {
   IMPERSONATION_COOKIE,
   getAdminSessionFromCookies,
@@ -11,13 +12,10 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = (await getAdminSessionFromCookies()) ?? {
-    userId: "default-super-admin",
-    email: "admin@caterlog.africa",
-    fullName: "Caterlog Super Admin",
-    role: "SUPER_ADMIN",
-    type: "admin_session" as const,
-  };
+  const session = await getAdminSessionFromCookies();
+  if (!session) {
+    redirect("/login");
+  }
 
   const cookieStore = await cookies();
   const impToken = cookieStore.get(IMPERSONATION_COOKIE)?.value;

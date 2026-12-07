@@ -1,10 +1,5 @@
-import AdminLayout from "./admin/layout";
-import AdminOverviewPage from "./admin/page";
+import { redirect } from "next/navigation";
 
 export default function HomePage() {
-  return (
-    <AdminLayout>
-      <AdminOverviewPage />
-    </AdminLayout>
-  );
+  redirect("/admin");
 }

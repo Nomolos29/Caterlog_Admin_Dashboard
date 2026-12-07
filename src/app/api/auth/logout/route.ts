@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_SESSION_COOKIE,
   IMPERSONATION_COOKIE,
+  PENDING_2FA_COOKIE,
   getAdminSessionFromCookies,
   getClientIp,
   recordAuditLog,
@@ -19,6 +20,7 @@ export async function POST(req: NextRequest) {
 
   const res = NextResponse.json({ ok: true });
   res.cookies.delete(ADMIN_SESSION_COOKIE);
+  res.cookies.delete(PENDING_2FA_COOKIE);
   res.cookies.delete(IMPERSONATION_COOKIE);
   return res;
 }

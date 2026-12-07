@@ -28,6 +28,14 @@
       "namedRegex": "^/admin/users/(?<nxtPid>[^/]+?)(?:/)?$"
     },
     {
+      "page": "/api/admin/orders/[id]/escrow",
+      "regex": "^/api/admin/orders/([^/]+?)/escrow(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/admin/orders/(?<nxtPid>[^/]+?)/escrow(?:/)?$"
+    },
+    {
       "page": "/api/admin/orders/[id]/reconcile",
       "regex": "^/api/admin/orders/([^/]+?)/reconcile(?:/)?$",
       "routeKeys": {
@@ -92,16 +100,40 @@
       "namedRegex": "^/admin/catalog(?:/)?$"
     },
     {
+      "page": "/admin/channels",
+      "regex": "^/admin/channels(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/channels(?:/)?$"
+    },
+    {
       "page": "/admin/impersonated",
       "regex": "^/admin/impersonated(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/admin/impersonated(?:/)?$"
     },
     {
+      "page": "/admin/logistics",
+      "regex": "^/admin/logistics(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/logistics(?:/)?$"
+    },
+    {
       "page": "/admin/orders",
       "regex": "^/admin/orders(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/admin/orders(?:/)?$"
+    },
+    {
+      "page": "/admin/settings",
+      "regex": "^/admin/settings(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/settings(?:/)?$"
+    },
+    {
+      "page": "/admin/treasury",
+      "regex": "^/admin/treasury(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/admin/treasury(?:/)?$"
     },
     {
       "page": "/admin/users",

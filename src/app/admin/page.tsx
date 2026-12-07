@@ -15,17 +15,14 @@ import {
   Sparkles,
   RefreshCw,
   ArrowUpRight,
+  Lock,
+  Coins,
+  Truck,
+  Box,
 } from "lucide-react";
 
 interface KpiResponse {
   range: string;
-  deltas?: {
-    gmvDelta: string;
-    revenueDelta: string;
-    vendorPayoutDelta: string;
-    resellerMarkupDelta: string;
-    usersDelta: string;
-  };
   ecosystem: {
     totalUsers: number;
     activeUsers: number;
@@ -34,26 +31,41 @@ interface KpiResponse {
     totalDropshippers: number;
     hybridUsers: number;
     activeMarketBoostSubscribers: number;
+    totalActiveSubscribers: number;
+    subscribersByTier: {
+      RESELLER_5: number;
+      STANDARD_10: number;
+      GROWTH_15: number;
+      PRO_CONCIERGE_20: number;
+    };
   };
   catalog: {
     totalProducts: number;
     inStockProducts: number;
     outOfStockProducts: number;
     mirroredListings: number;
+    marketBoostPool: number;
   };
   financials: {
     gmvNaira: number;
     platformRevenueNaira: number;
-    vendorPayoutsNaira: number;
-    resellerMarkupsNaira: number;
+    splitFeeRevenueNaira: number;
+    subscriptionRevenueNaira: number;
+    escrowHeldNaira: number;
+    escrowHeldCount: number;
+    treasuryNgnConvertedNaira: number;
+    treasuryUsdtTotal: number;
+    treasuryConversionCount: number;
     verifiedTransactionsCount: number;
+    platformFeeBps: number;
   };
   orders: {
-    totalOrders: number;
-    fulfilledOrders: number;
-    pendingOrders: number;
-    processingOrders: number;
-    cancelledOrders: number;
+    totalCreated: number;
+    pendingPayment: number;
+    paidAndPacking: number;
+    inTransit: number;
+    deliveredCompleted: number;
+    cancelledRto: number;
   };
 }
 
@@ -67,12 +79,12 @@ function formatNaira(amount: number): string {
 
 const RANGES = [
   { key: "today", label: "Today" },
-  { key: "7d", label: "7D" },
-  { key: "30d", label: "30D" },
+  { key: "7d", label: "Last 7 Days" },
+  { key: "30d", label: "Last 30 Days" },
   { key: "all", label: "All Time" },
 ];
 
-export default function AdminOverviewPage() {
+export default function CommandCenterPage() {
   const [range, setRange] = useState("all");
   const [data, setData] = useState<KpiResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -93,14 +105,13 @@ export default function AdminOverviewPage() {
     fetchKpis(range);
   }, [range]);
 
-  const totalOrders = data?.orders.totalOrders ?? 0;
-  const fulfilledPct = totalOrders ? Math.round(((data?.orders.fulfilledOrders ?? 0) / totalOrders) * 100) : 0;
-  const processingPct = totalOrders ? Math.round(((data?.orders.processingOrders ?? 0) / totalOrders) * 100) : 0;
-  const pendingPct = totalOrders ? Math.round(((data?.orders.pendingOrders ?? 0) / totalOrders) * 100) : 0;
-  const cancelledPct = Math.max(0, 100 - fulfilledPct - processingPct - pendingPct);
+  const totalOrders = data?.orders.totalCreated ?? 0;
+  const pct = (n: number) => (totalOrders ? Math.round((n / totalOrders) * 100) : 0);
 
   const totalProducts = data?.catalog.totalProducts ?? 0;
-  const inStockPct = totalProducts ? Math.round(((data?.catalog.inStockProducts ?? 0) / totalProducts) * 100) : 0;
+  const inStockPct = totalProducts
+    ? Math.round(((data?.catalog.inStockProducts ?? 0) / totalProducts) * 100)
+    : 0;
 
   return (
     <div className="space-y-8">
@@ -108,10 +119,10 @@ export default function AdminOverviewPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            360° Platform Executive Overview
+            360° Command Center
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Real-time telemetry across merchants, resellers, WhatsApp Co-Pilot, and Monnify split settlements.
+            Live pulse across Caterlog merchants, dropshippers, escrow, USDT treasury, and order pipeline.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -140,116 +151,143 @@ export default function AdminOverviewPage() {
         </div>
       </div>
 
-      {/* Financial Hero Cards */}
+      {/* Money & Treasury Hero Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <HeroMetricCard
-          title="Total GMV (Verified)"
+          title="Total Transaction Volume (GMV)"
           value={data ? formatNaira(data.financials.gmvNaira) : "—"}
-          delta={data?.deltas?.gmvDelta ?? "+18.4%"}
-          subtitle={`${data?.financials.verifiedTransactionsCount ?? 0} server-verified payments`}
+          subtitle={`${data?.financials.verifiedTransactionsCount ?? 0} verified payments`}
           icon={Banknote}
           accent="emerald"
-          sparkPoints="0,24 18,20 34,22 52,12 70,15 88,6 104,4"
         />
         <HeroMetricCard
-          title="Platform Revenue"
+          title="Caterlog Platform Revenue"
           value={data ? formatNaira(data.financials.platformRevenueNaira) : "—"}
-          delta={data?.deltas?.revenueDelta ?? "+14.2%"}
-          subtitle="Split take-rate (1.5% default)"
+          subtitle={`Splits (${(data?.financials.platformFeeBps ?? 150) / 100}%) + Subscriptions`}
           icon={TrendingUp}
           accent="indigo"
-          sparkPoints="0,22 18,18 34,19 52,14 70,10 88,9 104,5"
         />
         <HeroMetricCard
-          title="Vendor Base Payouts"
-          value={data ? formatNaira(data.financials.vendorPayoutsNaira) : "—"}
-          delta={data?.deltas?.vendorPayoutDelta ?? "+19.1%"}
-          subtitle="Primary supplier settlement (80%)"
-          icon={Store}
-          accent="sky"
-          sparkPoints="0,25 18,21 34,17 52,16 70,11 88,8 104,6"
-        />
-        <HeroMetricCard
-          title="Reseller Markups"
-          value={data ? formatNaira(data.financials.resellerMarkupsNaira) : "—"}
-          delta={data?.deltas?.resellerMarkupDelta ?? "+22.6%"}
-          subtitle="Dropshipper margin pool (18.5%)"
-          icon={Sparkles}
+          title="Funds Held in Escrow"
+          value={data ? formatNaira(data.financials.escrowHeldNaira) : "—"}
+          subtitle={`${data?.financials.escrowHeldCount ?? 0} orders awaiting scan/review`}
+          icon={Lock}
           accent="amber"
-          sparkPoints="0,26 18,24 34,20 52,19 70,14 88,11 104,8"
+        />
+        <HeroMetricCard
+          title="USDT Treasury Converted"
+          value={
+            data
+              ? `$${data.financials.treasuryUsdtTotal.toLocaleString(undefined, {
+                  maximumFractionDigits: 2,
+                })} USDT`
+              : "—"
+          }
+          subtitle={`${data ? formatNaira(data.financials.treasuryNgnConvertedNaira) : "—"} swept (${data?.financials.treasuryConversionCount ?? 0} logs)`}
+          icon={Coins}
+          accent="sky"
         />
       </section>
 
-      {/* Split Settlement + Order Lifecycle */}
+      {/* Live Order Pipeline + Catalog & Products */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Order Lifecycle Breakdown
+                Live Order Pipeline
               </h2>
               <p className="text-xs text-slate-500">
-                Server-verified state transitions across WhatsApp, Instagram &amp; Storefront
+                End-to-end fulfillment state across WhatsApp, Instagram, Telegram, TikTok &amp; Storefront
               </p>
             </div>
             <Link
               href="/admin/orders"
               className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-600"
             >
-              Global Ledger <ArrowUpRight className="h-3.5 w-3.5" />
+              Orders &amp; Escrow <ArrowUpRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
-          {/* Segmented Progress Bar */}
           <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden flex">
-            <div style={{ width: `${fulfilledPct}%` }} className="bg-emerald-500 transition-all" />
-            <div style={{ width: `${processingPct}%` }} className="bg-sky-500 transition-all" />
-            <div style={{ width: `${pendingPct}%` }} className="bg-amber-400 transition-all" />
-            <div style={{ width: `${cancelledPct}%` }} className="bg-rose-400 transition-all" />
+            <div
+              style={{ width: `${pct(data?.orders.deliveredCompleted ?? 0)}%` }}
+              className="bg-emerald-500 transition-all"
+            />
+            <div
+              style={{ width: `${pct(data?.orders.inTransit ?? 0)}%` }}
+              className="bg-indigo-500 transition-all"
+            />
+            <div
+              style={{ width: `${pct(data?.orders.paidAndPacking ?? 0)}%` }}
+              className="bg-sky-500 transition-all"
+            />
+            <div
+              style={{ width: `${pct(data?.orders.pendingPayment ?? 0)}%` }}
+              className="bg-amber-400 transition-all"
+            />
+            <div
+              style={{ width: `${pct(data?.orders.cancelledRto ?? 0)}%` }}
+              className="bg-rose-400 transition-all"
+            />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <OrderStatTile
-              label="Total Orders"
-              value={data?.orders.totalOrders ?? 0}
+              label="Total Created"
+              value={data?.orders.totalCreated ?? 0}
               icon={ShoppingCart}
               dot="bg-slate-900"
             />
             <OrderStatTile
-              label="Fulfilled / Deliv."
-              value={data?.orders.fulfilledOrders ?? 0}
-              icon={CheckCircle2}
-              dot="bg-emerald-500"
-            />
-            <OrderStatTile
               label="Pending Payment"
-              value={data?.orders.pendingOrders ?? 0}
+              value={data?.orders.pendingPayment ?? 0}
               icon={Clock}
               dot="bg-amber-400"
             />
             <OrderStatTile
+              label="Paid & Packing"
+              value={data?.orders.paidAndPacking ?? 0}
+              icon={Box}
+              dot="bg-sky-500"
+            />
+            <OrderStatTile
+              label="In Transit"
+              value={data?.orders.inTransit ?? 0}
+              icon={Truck}
+              dot="bg-indigo-500"
+            />
+            <OrderStatTile
+              label="Delivered / Completed"
+              value={data?.orders.deliveredCompleted ?? 0}
+              icon={CheckCircle2}
+              dot="bg-emerald-500"
+            />
+            <OrderStatTile
               label="Cancelled / RTO"
-              value={data?.orders.cancelledOrders ?? 0}
+              value={data?.orders.cancelledRto ?? 0}
               icon={XCircle}
               dot="bg-rose-400"
             />
           </div>
         </div>
 
-        {/* Catalog & Stock Health */}
+        {/* Catalog & Products */}
         <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Catalog &amp; Inventory
+                  Catalog &amp; Products
                 </h2>
-                <p className="text-xs text-slate-500">Master SKUs vs mirrored listings</p>
+                <p className="text-xs text-slate-500">
+                  Master SKUs, mirrored listings &amp; Market Boost pool
+                </p>
               </div>
               <Link
                 href="/admin/catalog"
                 className="h-9 w-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 hover:bg-indigo-100 transition"
-                title="View Catalog & Dropshipping"
+                title="Open Catalog"
               >
                 <Package className="h-4 w-4" />
               </Link>
@@ -258,7 +296,9 @@ export default function AdminOverviewPage() {
             <div className="mb-4">
               <div className="flex items-baseline justify-between text-xs mb-1.5">
                 <span className="text-slate-500 font-medium">In-Stock Ratio</span>
-                <span className="font-semibold text-slate-900 tabular-nums">{inStockPct}%</span>
+                <span className="font-semibold text-slate-900 tabular-nums">
+                  {inStockPct}%
+                </span>
               </div>
               <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                 <div
@@ -271,45 +311,43 @@ export default function AdminOverviewPage() {
 
           <div className="space-y-2.5 text-sm border-t border-slate-100 pt-4">
             <div className="flex items-center justify-between">
-              <span className="text-slate-500">Master SKUs Uploaded</span>
+              <span className="text-slate-500">Total Master Products</span>
               <span className="font-semibold text-slate-900 tabular-nums">
                 {data?.catalog.totalProducts ?? 0}
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-slate-500">In-Stock / Out-of-Stock</span>
-              <span className="font-semibold tabular-nums">
-                <span className="text-emerald-600">{data?.catalog.inStockProducts ?? 0}</span>
-                <span className="text-slate-300 mx-1">/</span>
-                <span className="text-rose-600">{data?.catalog.outOfStockProducts ?? 0}</span>
+              <span className="text-slate-500">Mirrored Dropship Listings</span>
+              <span className="font-semibold text-indigo-600 tabular-nums">
+                {data?.catalog.mirroredListings ?? 0}
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-slate-500">Referenced / Mirrored Listings</span>
-              <span className="font-semibold text-indigo-600 tabular-nums">
-                {data?.catalog.mirroredListings ?? 0}
+              <span className="text-slate-500">Market Boost Wholesale Pool</span>
+              <span className="font-semibold text-amber-600 tabular-nums">
+                {data?.catalog.marketBoostPool ?? 0}
               </span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Ecosystem Cards */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
+      {/* People on the Platform + Paid Subscribers by Tier */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-5">
+        <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              User &amp; Ecosystem Telemetry
+              People on the Platform &amp; Paid Subscriptions
             </h2>
             <p className="text-xs text-slate-500">
-              Registered merchants, dropshippers, hybrid accounts, and Market Boost subscribers
+              Registered merchants, dropshippers, hybrid users, and active monthly USDT subscribers
             </p>
           </div>
           <Link
             href="/admin/users"
             className="inline-flex items-center gap-1 rounded-xl bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white transition"
           >
-            Open Users Table <ArrowUpRight className="h-3.5 w-3.5" />
+            User Directory <ArrowUpRight className="h-3.5 w-3.5" />
           </Link>
         </div>
 
@@ -323,21 +361,58 @@ export default function AdminOverviewPage() {
           <EcoStat
             label="Total Vendors"
             value={data?.ecosystem.totalVendors ?? 0}
-            sub={`${data?.ecosystem.hybridUsers ?? 0} hybrid accounts`}
+            sub="Merchants selling own stock"
             icon={Store}
           />
           <EcoStat
             label="Total Dropshippers"
             value={data?.ecosystem.totalDropshippers ?? 0}
-            sub={`${data?.catalog.mirroredListings ?? 0} active SKU listings`}
+            sub="Resellers selling mirrored stock"
             icon={Users}
           />
           <EcoStat
-            label="Market Boost Subscribers"
-            value={data?.ecosystem.activeMarketBoostSubscribers ?? 0}
-            sub="Geofenced wholesale directory"
+            label="Hybrid Users"
+            value={data?.ecosystem.hybridUsers ?? 0}
+            sub={`${data?.ecosystem.totalActiveSubscribers ?? 0} total paid subscribers`}
             icon={Sparkles}
           />
+        </div>
+
+        {/* Paid Tiers Breakdown */}
+        <div className="border-t border-slate-100 pt-4">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Active Paid Subscribers by Tier
+            </span>
+            <Link
+              href="/admin/treasury"
+              className="text-xs font-semibold text-emerald-700 hover:text-emerald-600 inline-flex items-center gap-1"
+            >
+              Subscriptions &amp; Treasury <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <TierTile
+              price="$5 USDT/mo"
+              name="Reseller / Dropshipper"
+              count={data?.ecosystem.subscribersByTier.RESELLER_5 ?? 0}
+            />
+            <TierTile
+              price="$10 USDT/mo"
+              name="Standard Vendor"
+              count={data?.ecosystem.subscribersByTier.STANDARD_10 ?? 0}
+            />
+            <TierTile
+              price="$15 USDT/mo"
+              name="Growth Vendor (Pickups)"
+              count={data?.ecosystem.subscribersByTier.GROWTH_15 ?? 0}
+            />
+            <TierTile
+              price="$20 USDT/mo"
+              name="Pro Concierge Vendor"
+              count={data?.ecosystem.subscribersByTier.PRO_CONCIERGE_20 ?? 0}
+            />
+          </div>
         </div>
       </section>
     </div>
@@ -347,37 +422,21 @@ export default function AdminOverviewPage() {
 function HeroMetricCard({
   title,
   value,
-  delta,
   subtitle,
   icon: Icon,
   accent,
-  sparkPoints,
 }: {
   title: string;
   value: string | number;
-  delta: string;
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
   accent: "emerald" | "indigo" | "sky" | "amber";
-  sparkPoints: string;
 }) {
   const styles = {
-    emerald: {
-      badge: "bg-emerald-50 text-emerald-600 border-emerald-100",
-      stroke: "#10b981",
-    },
-    indigo: {
-      badge: "bg-indigo-50 text-indigo-600 border-indigo-100",
-      stroke: "#6366f1",
-    },
-    sky: {
-      badge: "bg-sky-50 text-sky-600 border-sky-100",
-      stroke: "#0ea5e9",
-    },
-    amber: {
-      badge: "bg-amber-50 text-amber-600 border-amber-100",
-      stroke: "#f59e0b",
-    },
+    emerald: "bg-emerald-50 text-emerald-600 border-emerald-100",
+    indigo: "bg-indigo-50 text-indigo-600 border-indigo-100",
+    sky: "bg-sky-50 text-sky-600 border-sky-100",
+    amber: "bg-amber-50 text-amber-600 border-amber-100",
   };
 
   return (
@@ -385,34 +444,15 @@ function HeroMetricCard({
       <div className="flex items-center justify-between mb-3">
         <span className="text-xs font-medium text-slate-500">{title}</span>
         <div
-          className={`h-8 w-8 rounded-xl border flex items-center justify-center ${styles[accent].badge}`}
+          className={`h-8 w-8 rounded-xl border flex items-center justify-center ${styles[accent]}`}
         >
           <Icon className="h-4 w-4" />
         </div>
       </div>
-      <div className="flex items-end justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
-              {value}
-            </span>
-            <span className="rounded-full bg-emerald-50 border border-emerald-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-              {delta}
-            </span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">{subtitle}</div>
-        </div>
-        <svg viewBox="0 0 104 28" className="w-16 h-7 shrink-0 opacity-80">
-          <polyline
-            fill="none"
-            stroke={styles[accent].stroke}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            points={sparkPoints}
-          />
-        </svg>
+      <div className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+        {value}
       </div>
+      <div className="text-[11px] text-slate-500 mt-1">{subtitle}</div>
     </div>
   );
 }
@@ -461,6 +501,26 @@ function EcoStat({
       </div>
       <div className="text-2xl font-bold text-slate-900 tabular-nums">{value}</div>
       <div className="text-[11px] text-slate-500 mt-0.5">{sub}</div>
+    </div>
+  );
+}
+
+function TierTile({
+  price,
+  name,
+  count,
+}: {
+  price: string;
+  name: string;
+  count: number;
+}) {
+  return (
+    <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 flex items-center justify-between">
+      <div>
+        <div className="text-xs font-bold text-emerald-700">{price}</div>
+        <div className="text-xs text-slate-600 mt-0.5">{name}</div>
+      </div>
+      <div className="text-xl font-bold text-slate-900 tabular-nums">{count}</div>
     </div>
   );
 }

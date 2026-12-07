@@ -6,7 +6,9 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireAdminApi(req, { allowSupportAgent: false });
+  const auth = await requireAdminApi(req, {
+    allowedRoles: ["SUPER_ADMIN", "FINANCE_OFFICER"],
+  });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }

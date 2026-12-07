@@ -108,6 +108,8 @@ async function main() {
   let primaryVendorUserId: string | null = null;
 
   for (const v of vendors) {
+    if (!v.whatsappPhone) continue;
+    const vendorPhone = v.whatsappPhone;
     const fallbackEmail = `${v.slug}@vendors.caterlog.africa`;
     const roleMap: Record<string, UserRole> = {
       vendor: UserRole.VENDOR,
@@ -120,7 +122,7 @@ async function main() {
     const latestKyc = v.VendorKycSubmission[0];
 
     const vendorUser = await prisma.user.upsert({
-      where: { phone: v.whatsappPhone },
+      where: { phone: vendorPhone },
       update: {
         businessName: v.businessName,
         whatsappNumber: v.whatsappPhone,
@@ -154,7 +156,7 @@ async function main() {
       },
       create: {
         email: fallbackEmail,
-        phone: v.whatsappPhone,
+        phone: vendorPhone,
         passwordHash: vendorDefaultHash,
         fullName: v.businessName,
         businessName: v.businessName,

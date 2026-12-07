@@ -7,14 +7,21 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireAdminApi(req, { allowSupportAgent: false });
+  const body = await req.json();
+  const action = String(body.action ?? "").toUpperCase();
+
+  // TEST_WHATSAPP is allowed for Support Agents too; destructive/financial actions require SUPER_ADMIN
+  const allowedRoles =
+    action === "TEST_WHATSAPP"
+      ? (["SUPER_ADMIN", "SUPPORT_AGENT"] as const)
+      : (["SUPER_ADMIN"] as const);
+
+  const auth = await requireAdminApi(req, { allowedRoles: [...allowedRoles] });
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
   const { id } = await context.params;
-  const body = await req.json();
-  const action = String(body.action ?? "").toUpperCase();
 
   const target = await prisma.user.findUnique({ where: { id } });
   if (!target) {
@@ -142,6 +149,30 @@ export async function POST(
     });
 
     return NextResponse.json({ ok: true, pingStatus, detail, user: updated });
+  }
+
+  if (action === "SET_TRUST_LEVEL") {
+    const trustLevel = Number(body.trustLevel);
+    if (![0, 1, 2].includes(trustLevel)) {
+      return NextResponse.json(
+        { error: "trustLevel must be 0, 1, or 2" },
+        { status: 400 }
+      );
+    }
+    const updated = await prisma.user.update({
+      where: { id },
+      data: { trustLevel },
+      select: { id: true, trustLevel: true },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: id,
+      action: "USER_TRUST_LEVEL_UPDATED",
+      reason: String(body.reason ?? `Updated trust level to Level ${trustLevel}`),
+      ipAddress: auth.ipAddress,
+      metadata: { previousTrustLevel: target.trustLevel, newTrustLevel: trustLevel },
+    });
+    return NextResponse.json({ ok: true, user: updated });
   }
 
   return NextResponse.json({ error: "Unsupported action" }, { status: 400 });

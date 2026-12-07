@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Package, ShoppingBag, Bot, LogOut, Save } from "lucide-react";
+import { Package, ShoppingBag, Bot, LogOut, Save, UserCheck } from "lucide-react";
 
 interface WorkspacePayload {
   user: {
@@ -50,6 +51,8 @@ interface WorkspacePayload {
 export default function ImpersonatedWorkspacePage() {
   const router = useRouter();
   const [data, setData] = useState<WorkspacePayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [waPhoneId, setWaPhoneId] = useState("");
   const [wabaId, setWabaId] = useState("");
@@ -57,14 +60,26 @@ export default function ImpersonatedWorkspacePage() {
   const [copilotIdle, setCopilotIdle] = useState(60);
 
   const loadWorkspace = useCallback(async () => {
-    const res = await fetch("/api/admin/impersonated-workspace");
-    if (res.ok) {
-      const payload: WorkspacePayload = await res.json();
-      setData(payload);
-      setWaPhoneId(payload.user.whatsappPhoneId ?? "");
-      setWabaId(payload.user.wabaId ?? "");
-      setCopilotMode(payload.vendor?.copilotMode ?? "FULL_AUTO");
-      setCopilotIdle(payload.vendor?.copilotIdleSeconds ?? 60);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/impersonated-workspace");
+      if (res.ok) {
+        const payload: WorkspacePayload = await res.json();
+        setData(payload);
+        setEmptyMessage(null);
+        setWaPhoneId(payload.user.whatsappPhoneId ?? "");
+        setWabaId(payload.user.wabaId ?? "");
+        setCopilotMode(payload.vendor?.copilotMode ?? "FULL_AUTO");
+        setCopilotIdle(payload.vendor?.copilotIdleSeconds ?? 60);
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setData(null);
+        setEmptyMessage(
+          err.error ?? "No active impersonation session. Select a user from the Users Directory."
+        );
+      }
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -137,10 +152,34 @@ export default function ImpersonatedWorkspacePage() {
     }
   }
 
-  if (!data) {
+  if (loading) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
         Loading impersonation support workspace...
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center space-y-4 max-w-lg mx-auto">
+        <div className="h-11 w-11 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mx-auto">
+          <UserCheck className="h-5 w-5" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-base font-semibold text-slate-900">
+            No Active Impersonation Session
+          </h2>
+          <p className="text-xs text-slate-500">
+            {emptyMessage ?? "Select a merchant or dropshipper from the Users Directory to start a 30-minute audited support session."}
+          </p>
+        </div>
+        <Link
+          href="/admin/users"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white transition"
+        >
+          Open Users Directory
+        </Link>
       </div>
     );
   }
