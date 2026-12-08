@@ -4,6 +4,18 @@ import { jwtVerify } from "jose";
 const ADMIN_SESSION_COOKIE = "caterlog_admin_session";
 const STAFF_ROLES = new Set(["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"]);
 
+const ROUTE_ROLE_MAP: Array<{ prefix: string; roles: Set<string> }> = [
+  { prefix: "/admin/treasury", roles: new Set(["SUPER_ADMIN", "FINANCE_OFFICER"]) },
+  { prefix: "/admin/payouts", roles: new Set(["SUPER_ADMIN", "FINANCE_OFFICER"]) },
+  { prefix: "/admin/kyc", roles: new Set(["SUPER_ADMIN", "FINANCE_OFFICER"]) },
+  { prefix: "/admin/approvals", roles: new Set(["SUPER_ADMIN", "FINANCE_OFFICER"]) },
+  { prefix: "/admin/channels", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
+  { prefix: "/admin/logistics", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
+  { prefix: "/admin/catalog", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
+  { prefix: "/admin/impersonated", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
+  { prefix: "/admin/broadcasts", roles: new Set(["SUPER_ADMIN"]) },
+];
+
 function getJwtSecret(): Uint8Array {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
@@ -15,18 +27,21 @@ function getJwtSecret(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
-async function hasValidAdminToken(token: string | undefined): Promise<boolean> {
-  if (!token) return false;
+async function getValidAdminRole(token: string | undefined): Promise<string | null> {
+  if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, getJwtSecret());
-    return (
+    if (
       payload.type === "admin_session" &&
       payload.twoFactorVerified === true &&
       typeof payload.role === "string" &&
       STAFF_ROLES.has(payload.role)
-    );
+    ) {
+      return payload.role;
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -35,7 +50,7 @@ export async function middleware(req: NextRequest) {
   const cookieToken = req.cookies.get(ADMIN_SESSION_COOKIE)?.value;
 
   if (pathname === "/login") {
-    if (await hasValidAdminToken(cookieToken)) {
+    if (await getValidAdminRole(cookieToken)) {
       return NextResponse.redirect(new URL("/admin", req.url));
     }
     return NextResponse.next();
@@ -44,7 +59,7 @@ export async function middleware(req: NextRequest) {
   if (pathname.startsWith("/api/admin")) {
     const bearer = req.headers.get("authorization");
     const token = bearer?.startsWith("Bearer ") ? bearer.slice(7).trim() : cookieToken;
-    if (!(await hasValidAdminToken(token))) {
+    if (!(await getValidAdminRole(token))) {
       return NextResponse.json(
         { error: "Admin authentication required" },
         { status: 401 }
@@ -54,13 +69,25 @@ export async function middleware(req: NextRequest) {
   }
 
   if (pathname === "/" || pathname.startsWith("/admin")) {
-    if (!(await hasValidAdminToken(cookieToken))) {
+    const role = await getValidAdminRole(cookieToken);
+    if (!role) {
       const loginUrl = new URL("/login", req.url);
       if (pathname !== "/" && pathname !== "/admin") {
         loginUrl.searchParams.set("next", `${pathname}${search}`);
       }
       return NextResponse.redirect(loginUrl);
     }
+
+    // Route-level RBAC enforcement
+    for (const rule of ROUTE_ROLE_MAP) {
+      if (pathname === rule.prefix || pathname.startsWith(`${rule.prefix}/`)) {
+        if (!rule.roles.has(role)) {
+          return NextResponse.redirect(new URL("/admin?forbidden=1", req.url));
+        }
+        break;
+      }
+    }
+
     return NextResponse.next();
   }
 

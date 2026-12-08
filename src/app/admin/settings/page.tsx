@@ -26,6 +26,11 @@ interface PlatformSettings {
   growthTierUsd: number;
   proConciergeTierUsd: number;
   maintenanceMode: boolean;
+  pausePayouts?: boolean;
+  pauseNewSignups?: boolean;
+  pauseWhatsappBot?: boolean;
+  makerCheckerThresholdKobo?: string | number;
+  makerCheckerThresholdNaira?: number;
 }
 
 interface StaffMember {
@@ -73,7 +78,12 @@ export default function PlatformSettingsAndAuditPage() {
     const res = await fetch("/api/admin/settings");
     if (res.ok) {
       const data = await res.json();
-      setSettings(data.settings);
+      setSettings({
+        ...data.settings,
+        makerCheckerThresholdNaira: data.settings?.makerCheckerThresholdKobo
+          ? Math.round(Number(data.settings.makerCheckerThresholdKobo) / 100)
+          : 50000,
+      });
       setStaff(data.staff ?? []);
       setAdminRole(data.currentAdminRole ?? "SUPER_ADMIN");
       setTwoFactorEnabled(Boolean(data.currentUserTwoFactorEnabled));
@@ -482,6 +492,69 @@ export default function PlatformSettingsAndAuditPage() {
                 }
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900 disabled:bg-slate-50"
               />
+            </div>
+          </div>
+
+          {/* Operational Kill-Switches & Maker-Checker Threshold */}
+          <div className="pt-4 border-t border-slate-100 space-y-3 text-xs">
+            <div className="font-semibold text-slate-900 flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-rose-600" />
+              Operational Kill-Switches &amp; Dual-Approval Threshold
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5 cursor-pointer">
+                <span className="font-semibold text-slate-700">Pause All Payouts</span>
+                <input
+                  type="checkbox"
+                  disabled={!isSuperAdmin}
+                  checked={Boolean(settings.pausePayouts)}
+                  onChange={(e) =>
+                    setSettings({ ...settings, pausePayouts: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-rose-600"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5 cursor-pointer">
+                <span className="font-semibold text-slate-700">Pause New Signups</span>
+                <input
+                  type="checkbox"
+                  disabled={!isSuperAdmin}
+                  checked={Boolean(settings.pauseNewSignups)}
+                  onChange={(e) =>
+                    setSettings({ ...settings, pauseNewSignups: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-amber-600"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2.5 cursor-pointer">
+                <span className="font-semibold text-slate-700">Pause WhatsApp Bot</span>
+                <input
+                  type="checkbox"
+                  disabled={!isSuperAdmin}
+                  checked={Boolean(settings.pauseWhatsappBot)}
+                  onChange={(e) =>
+                    setSettings({ ...settings, pauseWhatsappBot: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-amber-600"
+                />
+              </label>
+              <div>
+                <label className="block text-slate-500 mb-1">
+                  Maker-Checker Threshold (₦)
+                </label>
+                <input
+                  type="number"
+                  disabled={!isSuperAdmin}
+                  value={settings.makerCheckerThresholdNaira ?? 50000}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      makerCheckerThresholdNaira: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900 disabled:bg-slate-50"
+                />
+              </div>
             </div>
           </div>
         </form>

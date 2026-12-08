@@ -2,38 +2,34 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
   IMPERSONATION_COOKIE,
+  isStaffRole,
   recordAuditLog,
   requireAdminApi,
   verifyToken,
 } from "@/lib/auth";
 import { koboToNairaNumber, serializeBigInt } from "@/lib/money";
+import { resolvePlatformOrStaffUser } from "@/lib/platform-user";
 import type { CopilotMode, OrderStatus } from "@prisma/client";
 
-async function resolveImpersonatedUser(req: NextRequest) {
+async function resolveImpersonatedTarget(req: NextRequest, adminUserId: string) {
   const impToken = req.cookies.get(IMPERSONATION_COOKIE)?.value;
   if (!impToken) return null;
 
   const imp = await verifyToken(impToken);
-  if (!imp || imp.type !== "impersonation" || !imp.targetUserId) {
+  if (
+    !imp ||
+    imp.type !== "impersonation" ||
+    !imp.targetUserId ||
+    imp.impersonatedBy !== adminUserId
+  ) {
     return null;
   }
 
-  const user = await prisma.user.findUnique({ where: { id: imp.targetUserId } });
-  if (!user || user.role === "SUPER_ADMIN" || user.role === "SUPPORT_AGENT") {
+  const target = await resolvePlatformOrStaffUser(imp.targetUserId);
+  if (!target || isStaffRole(target.role)) {
     return null;
   }
-  return user;
-}
-
-async function findLinkedVendor(user: { phone: string; whatsappPhoneId: string | null }) {
-  return prisma.vendor.findFirst({
-    where: {
-      OR: [
-        { whatsappPhone: user.phone },
-        ...(user.whatsappPhoneId ? [{ whatsappPhoneId: user.whatsappPhoneId }] : []),
-      ],
-    },
-  });
+  return target;
 }
 
 export async function GET(req: NextRequest) {
@@ -42,50 +38,49 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  const user = await resolveImpersonatedUser(req);
-  if (!user) {
+  const target = await resolveImpersonatedTarget(req, auth.session.userId);
+  if (!target) {
     return NextResponse.json(
       { error: "No active impersonation session. Select a user from the Users Directory." },
       { status: 400 }
     );
   }
 
-  const vendor = await prisma.vendor.findFirst({
-    where: {
-      OR: [
-        { whatsappPhone: user.phone },
-        ...(user.whatsappPhoneId ? [{ whatsappPhoneId: user.whatsappPhoneId }] : []),
-      ],
-    },
-    include: {
-      Product: { orderBy: { createdAt: "desc" }, take: 25 },
-      Order: {
-        orderBy: { createdAt: "desc" },
-        take: 15,
-        include: { Customer: { select: { name: true, whatsappPhone: true } } },
-      },
-      ShippingZone: true,
-      Discount: true,
-    },
-  });
+  const vendor = target.vendorId
+    ? await prisma.vendor.findUnique({
+        where: { id: target.vendorId },
+        include: {
+          Product: { orderBy: { createdAt: "desc" }, take: 30 },
+          Order: {
+            orderBy: { createdAt: "desc" },
+            take: 20,
+            include: { Customer: { select: { name: true, whatsappPhone: true } } },
+          },
+          ShippingZone: true,
+          Discount: true,
+        },
+      })
+    : null;
 
   return NextResponse.json(
     serializeBigInt({
+      adminRole: auth.session.role,
       user: {
-        id: user.id,
-        email: user.email,
-        phone: user.phone,
-        fullName: user.fullName,
-        businessName: user.businessName,
-        role: user.role,
-        isActive: user.isActive,
-        isVerified: user.isVerified,
-        whatsappNumber: user.whatsappNumber,
-        whatsappPhoneId: user.whatsappPhoneId,
-        wabaId: user.wabaId,
-        whatsappStatus: user.whatsappStatus,
-        monnifyAccountRef: user.monnifyAccountRef,
-        kycStatus: user.kycStatus,
+        id: target.id,
+        email: target.email,
+        phone: target.phone ?? "—",
+        fullName: target.fullName,
+        businessName: target.businessName,
+        role: target.role,
+        isActive: target.isActive,
+        isVerified: vendor?.verificationStatus === "VERIFIED",
+        whatsappNumber: target.whatsappNumber,
+        whatsappPhoneId: target.whatsappPhoneId,
+        wabaId: target.wabaId,
+        whatsappStatus: vendor?.whatsappStatus ?? (target.whatsappPhoneId ? "CONNECTED" : "DISCONNECTED"),
+        monnifyAccountRef: vendor?.monnifySubAccountCode ?? null,
+        kycStatus: vendor?.verificationStatus ?? "UNVERIFIED",
+        trustLevel: target.trustLevel,
       },
       vendor: vendor
         ? {
@@ -129,20 +124,19 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  const user = await resolveImpersonatedUser(req);
-  if (!user) {
+  const target = await resolveImpersonatedTarget(req, auth.session.userId);
+  if (!target) {
     return NextResponse.json(
       { error: "No active impersonation session" },
       { status: 400 }
     );
   }
 
-  const linkedVendor = await findLinkedVendor(user);
   const body = await req.json();
   const action = String(body.action ?? "");
 
   if (action === "UPDATE_PRODUCT") {
-    if (!linkedVendor) {
+    if (!target.vendorId) {
       return NextResponse.json({ error: "No linked vendor store for this user" }, { status: 404 });
     }
     const productId = String(body.productId ?? "");
@@ -151,7 +145,7 @@ export async function PATCH(req: NextRequest) {
     const primaryImageUrl = String(body.primaryImageUrl ?? "");
 
     const result = await prisma.product.updateMany({
-      where: { id: productId, vendorId: linkedVendor.id },
+      where: { id: productId, vendorId: target.vendorId },
       data: {
         stockTotal,
         basePriceKobo: BigInt(Math.round(priceNaira * 100)),
@@ -168,10 +162,16 @@ export async function PATCH(req: NextRequest) {
 
     await recordAuditLog({
       adminId: auth.session.userId,
-      targetUserId: user.id,
+      targetUserId: target.legacyUserId,
       action: "IMPERSONATED_PRODUCT_FIX",
       ipAddress: auth.ipAddress,
-      metadata: { productId, stockTotal, priceNaira, primaryImageUrl },
+      metadata: {
+        vendorId: target.vendorId,
+        productId,
+        stockTotal,
+        priceNaira,
+        primaryImageUrl,
+      },
     });
 
     return NextResponse.json({ ok: true });
@@ -183,25 +183,28 @@ export async function PATCH(req: NextRequest) {
     const copilotMode = (body.copilotMode ?? "FULL_AUTO") as CopilotMode;
     const copilotIdleSeconds = Number(body.copilotIdleSeconds ?? 60);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        whatsappPhoneId,
-        wabaId,
-        whatsappStatus: whatsappPhoneId ? "CONNECTED" : "PENDING_SETUP",
-      },
-    });
-    await prisma.users.updateMany({
-      where: { userId: user.id },
-      data: { whatsappStatus: whatsappPhoneId ? "CONNECTED" : "PENDING_SETUP" },
-    });
-
-    if (linkedVendor) {
-      await prisma.vendor.update({
-        where: { id: linkedVendor.id },
+    if (target.legacyUserId) {
+      await prisma.user.update({
+        where: { id: target.legacyUserId },
         data: {
           whatsappPhoneId,
           wabaId,
+          whatsappStatus: whatsappPhoneId ? "CONNECTED" : "PENDING_SETUP",
+        },
+      });
+      await prisma.users.updateMany({
+        where: { userId: target.legacyUserId },
+        data: { whatsappStatus: whatsappPhoneId ? "CONNECTED" : "PENDING_SETUP" },
+      });
+    }
+
+    if (target.vendorId) {
+      await prisma.vendor.update({
+        where: { id: target.vendorId },
+        data: {
+          whatsappPhoneId,
+          wabaId,
+          whatsappStatus: whatsappPhoneId ? "CONNECTED" : "PENDING_SETUP",
           copilotMode,
           copilotIdleSeconds,
           updatedAt: new Date(),
@@ -211,24 +214,37 @@ export async function PATCH(req: NextRequest) {
 
     await recordAuditLog({
       adminId: auth.session.userId,
-      targetUserId: user.id,
+      targetUserId: target.legacyUserId,
       action: "IMPERSONATED_WEBHOOK_FIX",
       ipAddress: auth.ipAddress,
-      metadata: { whatsappPhoneId, wabaId, copilotMode, copilotIdleSeconds },
+      metadata: {
+        vendorId: target.vendorId,
+        whatsappPhoneId,
+        wabaId,
+        copilotMode,
+        copilotIdleSeconds,
+      },
     });
 
     return NextResponse.json({ ok: true });
   }
 
   if (action === "UPDATE_ORDER_STATUS") {
-    if (!linkedVendor) {
+    // Prevent privilege escalation: only SUPER_ADMIN can override order statuses
+    if (auth.session.role !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: "Only Super Admin can override order statuses." },
+        { status: 403 }
+      );
+    }
+    if (!target.vendorId) {
       return NextResponse.json({ error: "No linked vendor store for this user" }, { status: 404 });
     }
     const orderId = String(body.orderId ?? "");
     const status = String(body.status ?? "PAID") as OrderStatus;
 
     const result = await prisma.order.updateMany({
-      where: { id: orderId, vendorId: linkedVendor.id },
+      where: { id: orderId, vendorId: target.vendorId },
       data: { status, updatedAt: new Date() },
     });
     if (result.count === 0) {
@@ -240,10 +256,11 @@ export async function PATCH(req: NextRequest) {
 
     await recordAuditLog({
       adminId: auth.session.userId,
-      targetUserId: user.id,
+      targetUserId: target.legacyUserId,
+      orderId,
       action: "IMPERSONATED_ORDER_FIX",
       ipAddress: auth.ipAddress,
-      metadata: { orderId, status },
+      metadata: { vendorId: target.vendorId, orderId, status },
     });
 
     return NextResponse.json({ ok: true });

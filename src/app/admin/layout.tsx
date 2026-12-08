@@ -21,8 +21,15 @@ export default async function AdminLayout({
   const impToken = cookieStore.get(IMPERSONATION_COOKIE)?.value;
   const imp = impToken ? await verifyToken(impToken) : null;
 
+  const canImpersonate =
+    session.role === "SUPER_ADMIN" || session.role === "SUPPORT_AGENT";
+
   const impersonation =
-    imp && imp.type === "impersonation" && imp.targetUserId
+    canImpersonate &&
+    imp &&
+    imp.type === "impersonation" &&
+    imp.targetUserId &&
+    imp.impersonatedBy === session.userId
       ? {
           targetUserId: imp.targetUserId,
           email: imp.email,

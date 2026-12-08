@@ -527,33 +527,7 @@ export default function AdminUsersTablePage() {
                               Login As
                             </button>
                           )}
-                          <button
-            onClick={() =>
-              downloadCsv(
-                `caterlog-users-${new Date().toISOString().slice(0, 10)}.csv`,
-                ["Name", "Business", "Email", "Phone", "Role", "Status", "KYC", "Trust Level", "Subscription", "WhatsApp", "Logins"],
-                users.map((u) => [
-                  u.fullName,
-                  u.businessName ?? "",
-                  u.email,
-                  u.phone,
-                  u.role,
-                  u.isActive ? "Active" : "Suspended",
-                  u.kycStatus,
-                  `Level ${u.trustLevel}`,
-                  u.subscriptionTier ?? "FREE",
-                  u.whatsappStatus,
-                  u.loginCount,
-                ])
-              )
-            }
-            disabled={users.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-emerald-800 cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </button>
-          {isSuperAdmin && (
+                          {isSuperAdmin && (
                             <>
                               <button
                                 onClick={() => quickAction(u, "RESET_PASSWORD")}

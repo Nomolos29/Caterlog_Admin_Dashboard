@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import {
   ADMIN_SESSION_COOKIE,
   PENDING_2FA_COOKIE,
+  createAdminSession,
   getClientIp,
   hashPassword,
   isStaffRole,
@@ -12,7 +13,31 @@ import {
   verifyPassword,
   verifyToken,
 } from "@/lib/auth";
-import { decryptSecret, verifyTotpCode } from "@/lib/totp";
+import { decryptSecret, verifyTotpCodeWithStep } from "@/lib/totp";
+
+const TOTP_WINDOW_MS = 10 * 60 * 1000;
+const MAX_TOTP_ATTEMPTS = 5;
+const totpAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkTotpRateLimit(key: string): boolean {
+  const now = Date.now();
+  const entry = totpAttempts.get(key);
+  if (!entry || now > entry.resetAt) {
+    totpAttempts.delete(key);
+    return false;
+  }
+  return entry.count >= MAX_TOTP_ATTEMPTS;
+}
+
+function recordTotpFailure(key: string) {
+  const now = Date.now();
+  const entry = totpAttempts.get(key);
+  if (!entry || now > entry.resetAt) {
+    totpAttempts.set(key, { count: 1, resetAt: now + TOTP_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
 
 function generateBackupCodes(count = 8): string[] {
   const codes: string[] = [];
@@ -63,7 +88,16 @@ export async function POST(req: NextRequest) {
     }
 
     const ip = getClientIp(req);
+    const totpRateKey = `${ip}:${user.id}`;
+    if (checkTotpRateLimit(totpRateKey)) {
+      return NextResponse.json(
+        { error: "Too many invalid 2FA attempts. Please wait 10 minutes or sign in again." },
+        { status: 429 }
+      );
+    }
+
     let verified = false;
+    let matchedTotpStep: number | null = null;
     let remainingBackupHashes: string[] | null = null;
 
     if (useBackupCode && user.twoFactorEnabled) {
@@ -92,10 +126,23 @@ export async function POST(req: NextRequest) {
         );
       }
       const rawSecret = decryptSecret(user.twoFactorSecret);
-      verified = verifyTotpCode(rawSecret, code, 1);
+      const check = verifyTotpCodeWithStep(rawSecret, code, 1);
+      if (check.valid && check.matchedStep !== null) {
+        // Prevent TOTP replay attacks
+        if (user.lastTotpStep !== null && check.matchedStep <= user.lastTotpStep) {
+          recordTotpFailure(totpRateKey);
+          return NextResponse.json(
+            { error: "This 6-digit code was already used. Wait for the next code." },
+            { status: 401 }
+          );
+        }
+        verified = true;
+        matchedTotpStep = check.matchedStep;
+      }
     }
 
     if (!verified) {
+      recordTotpFailure(totpRateKey);
       await recordAuditLog({
         adminId: user.id,
         action: "ADMIN_2FA_FAILED",
@@ -112,6 +159,8 @@ export async function POST(req: NextRequest) {
         { status: 401 }
       );
     }
+
+    totpAttempts.delete(totpRateKey);
 
     const wasFirstTimeSetup = !user.twoFactorEnabled;
 
@@ -183,6 +232,8 @@ export async function POST(req: NextRequest) {
         lastLoginIp: ip,
         loginCount: { increment: 1 },
         failedLoginAttempts: 0,
+        lockedUntil: null,
+        ...(matchedTotpStep !== null ? { lastTotpStep: matchedTotpStep } : {}),
         ...(remainingBackupHashes !== null
           ? { twoFactorBackupCodes: remainingBackupHashes }
           : {}),
@@ -206,12 +257,21 @@ export async function POST(req: NextRequest) {
       metadata: { email: user.email, role: user.role },
     });
 
+    const sessionId = crypto.randomUUID();
     const sessionToken = await signSessionToken({
       userId: user.id,
       email: user.email,
       role: user.role,
       fullName: user.fullName,
       twoFactorVerified: true,
+      sessionId,
+    });
+
+    await createAdminSession({
+      userId: user.id,
+      token: sessionToken,
+      ipAddress: ip,
+      userAgent: req.headers.get("user-agent") ?? undefined,
     });
 
     const res = NextResponse.json({

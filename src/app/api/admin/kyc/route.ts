@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog, requireAdminApi } from "@/lib/auth";
+import { notifyVendor } from "@/lib/platform-user";
 import type { VerificationStatus } from "@prisma/client";
 
 export async function GET(req: NextRequest) {
@@ -126,11 +127,18 @@ export async function POST(req: NextRequest) {
 
   if (submissionId.startsWith("vendor:")) {
     vendorId = submissionId.slice("vendor:".length);
+    const existing = await prisma.vendor.findUnique({
+      where: { id: vendorId },
+      select: { trustLevel: true },
+    });
     const updatedVendor = await prisma.vendor.update({
       where: { id: vendorId },
       data: {
         verificationStatus: decision,
         verifiedAt: decision === "VERIFIED" ? new Date() : null,
+        ...(decision === "VERIFIED" && (existing?.trustLevel ?? 0) < 1
+          ? { trustLevel: 1 }
+          : {}),
         updatedAt: new Date(),
       },
       select: { id: true, businessName: true },
@@ -144,7 +152,7 @@ export async function POST(req: NextRequest) {
         reviewerNotes: reviewerNotes || null,
         reviewedAt: new Date(),
       },
-      include: { Vendor: { select: { id: true, businessName: true } } },
+      include: { Vendor: { select: { id: true, businessName: true, trustLevel: true } } },
     });
     vendorId = sub.vendorId;
     businessName = sub.businessName;
@@ -154,10 +162,26 @@ export async function POST(req: NextRequest) {
       data: {
         verificationStatus: decision,
         verifiedAt: decision === "VERIFIED" ? new Date() : null,
+        ...(decision === "VERIFIED" && sub.Vendor.trustLevel < 1
+          ? { trustLevel: 1 }
+          : {}),
         updatedAt: new Date(),
       },
     });
   }
+
+  await notifyVendor({
+    vendorId,
+    category: "KYC",
+    title:
+      decision === "VERIFIED"
+        ? "KYC Approved — Trust Level 1 Unlocked"
+        : "KYC Verification Rejected",
+    message:
+      decision === "VERIFIED"
+        ? "Your business verification was approved. Payouts now unlock upon courier pickup."
+        : `Your KYC verification was rejected. ${reviewerNotes || "Please resubmit valid documents."}`,
+  });
 
   await recordAuditLog({
     adminId: auth.session.userId,

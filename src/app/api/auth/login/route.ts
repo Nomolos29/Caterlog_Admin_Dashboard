@@ -4,6 +4,7 @@ import {
   PENDING_2FA_COOKIE,
   getClientIp,
   isStaffRole,
+  recordAuditLog,
   signPendingTwoFactorToken,
   verifyPassword,
 } from "@/lib/auth";
@@ -70,12 +71,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
+    if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+      const mins = Math.max(1, Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000));
+      return NextResponse.json(
+        { error: `Account temporarily locked due to repeated failed attempts. Try again in ${mins} minute(s).` },
+        { status: 429 }
+      );
+    }
+
     const valid = await verifyPassword(password, user.passwordHash);
     if (!valid) {
       recordFailedAttempt(rateKey);
+      const nextFailed = user.failedLoginAttempts + 1;
+      const shouldLock = nextFailed >= MAX_FAILED_ATTEMPTS;
       await prisma.user.update({
         where: { id: user.id },
-        data: { failedLoginAttempts: { increment: 1 } },
+        data: {
+          failedLoginAttempts: nextFailed,
+          ...(shouldLock ? { lockedUntil: new Date(Date.now() + LOGIN_WINDOW_MS) } : {}),
+        },
+      });
+      await recordAuditLog({
+        adminId: user.id,
+        action: "ADMIN_LOGIN_FAILED",
+        reason: shouldLock
+          ? "Invalid password — account locked for 15 minutes"
+          : "Invalid password attempt",
+        ipAddress: ip,
+        metadata: { email: user.email, failedCount: nextFailed },
       });
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }

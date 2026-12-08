@@ -56,21 +56,30 @@ function hotp(secretBase32: string, counter: number): string {
   return String(binCode % 1_000_000).padStart(6, "0");
 }
 
-export function verifyTotpCode(secretBase32: string, code: string, window = 1): boolean {
+export function verifyTotpCodeWithStep(
+  secretBase32: string,
+  code: string,
+  window = 1
+): { valid: boolean; matchedStep: number | null } {
   const cleanCode = code.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(cleanCode)) return false;
+  if (!/^\d{6}$/.test(cleanCode)) return { valid: false, matchedStep: null };
 
   const step = Math.floor(Date.now() / 1000 / 30);
   for (let delta = -window; delta <= window; delta++) {
-    const expected = hotp(secretBase32, step + delta);
+    const candidateStep = step + delta;
+    const expected = hotp(secretBase32, candidateStep);
     if (
       expected.length === cleanCode.length &&
       crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(cleanCode))
     ) {
-      return true;
+      return { valid: true, matchedStep: candidateStep };
     }
   }
-  return false;
+  return { valid: false, matchedStep: null };
+}
+
+export function verifyTotpCode(secretBase32: string, code: string, window = 1): boolean {
+  return verifyTotpCodeWithStep(secretBase32, code, window).valid;
 }
 
 export function buildOtpAuthUri(params: {
@@ -94,8 +103,16 @@ export async function generateQrDataUrl(otpauthUri: string): Promise<string> {
 }
 
 function getEncryptionKey(): Buffer {
-  const raw =
-    process.env.JWT_SECRET || "caterlog-dev-secret-change-in-production";
+  const raw = process.env.TOTP_ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!raw) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("TOTP_ENCRYPTION_KEY or JWT_SECRET is required in production");
+    }
+    return crypto
+      .createHash("sha256")
+      .update("caterlog-dev-secret-change-in-production")
+      .digest();
+  }
   return crypto.createHash("sha256").update(raw).digest();
 }
 

@@ -21,6 +21,12 @@ import {
   Settings,
   FileCheck2,
   Landmark,
+  Search,
+  CheckSquare,
+  MessageSquareWarning,
+  Webhook,
+  Megaphone,
+  ArrowRight,
 } from "lucide-react";
 
 export interface AdminUserInfo {
@@ -42,6 +48,17 @@ interface AlertCounts {
   frozenDisputes: number;
   brokenWhatsapp: number;
   awaitingPickup: number;
+  pendingApprovals: number;
+  openDisputes: number;
+  failedWebhooks: number;
+}
+
+interface SearchResult {
+  type: string;
+  id: string;
+  title: string;
+  subtitle: string;
+  href: string;
 }
 
 interface NavItem {
@@ -60,6 +77,22 @@ const NAV_ITEMS: NavItem[] = [
     icon: LayoutDashboard,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-emerald-600",
+  },
+  {
+    href: "/admin/approvals",
+    label: "Approvals Queue",
+    icon: CheckSquare,
+    roles: ["SUPER_ADMIN", "FINANCE_OFFICER"],
+    accent: "text-rose-600",
+    alertKey: "pendingApprovals",
+  },
+  {
+    href: "/admin/disputes",
+    label: "Disputes & Tickets",
+    icon: MessageSquareWarning,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+    accent: "text-orange-600",
+    alertKey: "openDisputes",
   },
   {
     href: "/admin/users",
@@ -122,6 +155,21 @@ const NAV_ITEMS: NavItem[] = [
     accent: "text-pink-600",
   },
   {
+    href: "/admin/webhooks",
+    label: "Webhook DLQ & Replay",
+    icon: Webhook,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
+    accent: "text-cyan-600",
+    alertKey: "failedWebhooks",
+  },
+  {
+    href: "/admin/broadcasts",
+    label: "Platform Broadcasts",
+    icon: Megaphone,
+    roles: ["SUPER_ADMIN"],
+    accent: "text-fuchsia-600",
+  },
+  {
     href: "/admin/settings",
     label: "Settings & Audit Log",
     icon: Settings,
@@ -144,31 +192,96 @@ export function AdminShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [exitingImp, setExitingImp] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+
   const [alerts, setAlerts] = useState<AlertCounts>({
     pendingKyc: 0,
     frozenDisputes: 0,
     brokenWhatsapp: 0,
     awaitingPickup: 0,
+    pendingApprovals: 0,
+    openDisputes: 0,
+    failedWebhooks: 0,
   });
 
   useEffect(() => {
-    fetch("/api/admin/alerts")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d) setAlerts(d);
-      })
-      .catch(() => {});
+    let active = true;
+    const loadAlerts = () => {
+      fetch("/api/admin/alerts")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d) setAlerts(d);
+        })
+        .catch(() => {});
+    };
+    loadAlerts();
+    const timer = setInterval(loadAlerts, 45_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [pathname]);
+
+  // Global Cmd+K / Ctrl+K shortcut + Escape
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setSearchOpen(false);
+        setMobileOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    if (searchQuery.trim().length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    const t = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await fetch(
+          `/api/admin/search?q=${encodeURIComponent(searchQuery.trim())}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          setSearchResults(data.results ?? []);
+        }
+      } finally {
+        setSearching(false);
+      }
+    }, 220);
+    return () => clearTimeout(t);
+  }, [searchQuery, searchOpen]);
 
   const visibleNavItems = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
   const canImpersonate = user.role === "SUPER_ADMIN" || user.role === "SUPPORT_AGENT";
 
+  const planeTitle =
+    user.role === "SUPER_ADMIN"
+      ? "Caterlog Super Admin Control Plane"
+      : user.role === "FINANCE_OFFICER"
+      ? "Caterlog Finance & Compliance Desk"
+      : "Caterlog Support Operations Desk";
+
   async function handleExitImpersonation() {
     setExitingImp(true);
-    await fetch("/api/admin/impersonate", { method: "DELETE" });
-    router.push("/admin/users");
-    router.refresh();
-    setExitingImp(false);
+    try {
+      await fetch("/api/admin/impersonate", { method: "DELETE" });
+      router.push("/admin/users");
+      router.refresh();
+    } finally {
+      setExitingImp(false);
+    }
   }
 
   async function handleSignOut() {
@@ -189,7 +302,7 @@ export function AdminShell({
             <div className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0" />
               <span>
-                ⚠️ SUPER ADMIN SUPPORT MODE: Viewing{" "}
+                ⚠️ {user.role.replace("_", " ")} SUPPORT MODE: Viewing{" "}
                 <span className="underline decoration-white/60">
                   {impersonation.fullName}
                 </span>{" "}
@@ -215,8 +328,14 @@ export function AdminShell({
         </div>
       )}
 
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
       <div className="flex flex-1">
-        {/* Bright Lively Sidebar */}
         <aside
           className={`${
             mobileOpen ? "fixed inset-y-0 left-0 z-40 flex shadow-2xl" : "hidden"
@@ -264,7 +383,7 @@ export function AdminShell({
                   key={item.href}
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
-                  className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                  className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
                     active
                       ? "bg-gradient-to-r from-emerald-50 to-teal-50/70 text-emerald-900 ring-1 ring-emerald-200/80 shadow-2xs"
                       : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
@@ -291,7 +410,7 @@ export function AdminShell({
               <Link
                 href="/admin/impersonated"
                 onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition mt-2 ${
+                className={`flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition mt-2 ${
                   pathname.startsWith("/admin/impersonated")
                     ? "bg-red-50 text-red-700 ring-1 ring-red-200"
                     : "text-slate-600 hover:text-red-700 hover:bg-red-50/60"
@@ -306,7 +425,7 @@ export function AdminShell({
           <div className="p-3.5 border-t border-slate-100 space-y-2.5 bg-slate-50/60">
             <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200/80 px-3 py-2 text-[11px] text-emerald-800">
               <Activity className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-              <span className="truncate font-semibold">2FA Active · Neon Live</span>
+              <span className="truncate font-semibold">2FA Verified · Live DB</span>
             </div>
             <div className="rounded-xl bg-white border border-slate-200/80 p-3 shadow-2xs">
               <div className="text-xs font-bold text-slate-900 truncate">
@@ -321,7 +440,6 @@ export function AdminShell({
                   onClick={handleSignOut}
                   disabled={signingOut}
                   className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-700 px-2 py-1 text-[11px] font-semibold text-slate-600 transition cursor-pointer disabled:opacity-50"
-                  title="Sign out"
                 >
                   <LogOut className="h-3 w-3" />
                   {signingOut ? "..." : "Sign out"}
@@ -331,9 +449,12 @@ export function AdminShell({
           </div>
         </aside>
 
-        {/* Main Bright Canvas */}
         <div className="flex-1 min-w-0 flex flex-col">
-          <header className="h-16 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-4 sm:px-8 flex items-center justify-between sticky top-0 z-30">
+          <header
+            className={`h-16 border-b border-slate-200/80 bg-white/85 backdrop-blur-md px-4 sm:px-8 flex items-center justify-between sticky ${
+              impersonation ? "top-11" : "top-0"
+            } z-20`}
+          >
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setMobileOpen(true)}
@@ -343,28 +464,23 @@ export function AdminShell({
               </button>
               <div className="flex items-center gap-2 text-xs">
                 <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 ring-4 ring-emerald-100" />
-                <span className="font-bold text-slate-800">
-                  Caterlog Super Admin Control Plane
-                </span>
-                <span className="hidden sm:inline rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                  {user.role}
-                </span>
+                <span className="font-bold text-slate-800">{planeTitle}</span>
               </div>
             </div>
             <div className="flex items-center gap-3 text-xs text-slate-500">
-              <span className="hidden md:inline rounded-full bg-slate-100 border border-slate-200 px-3 py-1 font-medium text-slate-700">
+              <button
+                onClick={() => setSearchOpen(true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 transition cursor-pointer"
+              >
+                <Search className="h-3.5 w-3.5 text-slate-400" />
+                <span className="hidden sm:inline">Search orders, users, waybills...</span>
+                <kbd className="hidden md:inline rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">
+                  Ctrl K
+                </kbd>
+              </button>
+              <span className="hidden lg:inline rounded-full bg-slate-100 border border-slate-200 px-3 py-1 font-medium text-slate-700">
                 {user.email}
               </span>
-              <button
-                onClick={handleSignOut}
-                disabled={signingOut}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 px-3 py-1.5 text-xs font-semibold text-slate-700 transition cursor-pointer disabled:opacity-50"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {signingOut ? "Signing out..." : "Sign Out"}
-                </span>
-              </button>
             </div>
           </header>
 
@@ -373,6 +489,92 @@ export function AdminShell({
           </main>
         </div>
       </div>
+
+      {/* Global Cmd+K Command Palette */}
+      {searchOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 backdrop-blur-xs pt-20 px-4"
+          onClick={() => setSearchOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-100">
+              <Search className="h-4 w-4 text-slate-400 shrink-0" />
+              <input
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search order short codes, waybills, emails, phone numbers, payout refs..."
+                className="flex-1 text-sm text-slate-900 placeholder:text-slate-400 outline-none"
+              />
+              <button
+                onClick={() => setSearchOpen(false)}
+                className="text-xs text-slate-400 hover:text-slate-700 px-2 py-1 rounded bg-slate-100"
+              >
+                ESC
+              </button>
+            </div>
+            <div className="max-h-96 overflow-y-auto p-2">
+              {searching && (
+                <div className="p-4 text-center text-xs text-slate-400">Searching...</div>
+              )}
+              {!searching && searchQuery.trim().length < 2 && (
+                <div className="p-3 space-y-1">
+                  <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Quick Jump
+                  </div>
+                  {visibleNavItems.slice(0, 6).map((nav) => (
+                    <button
+                      key={nav.href}
+                      onClick={() => {
+                        setSearchOpen(false);
+                        router.push(nav.href);
+                      }}
+                      className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 transition cursor-pointer"
+                    >
+                      <span>{nav.label}</span>
+                      <ArrowRight className="h-3.5 w-3.5 opacity-50" />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!searching && searchQuery.trim().length >= 2 && searchResults.length === 0 && (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  No matching orders, users, vendors, or payouts found.
+                </div>
+              )}
+              {searchResults.map((r) => (
+                <button
+                  key={`${r.type}-${r.id}`}
+                  onClick={() => {
+                    setSearchOpen(false);
+                    setSearchQuery("");
+                    router.push(r.href);
+                  }}
+                  className="w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-left hover:bg-slate-50 transition cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                        {r.type}
+                      </span>
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        {r.title}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                      {r.subtitle}
+                    </div>
+                  </div>
+                  <ArrowRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

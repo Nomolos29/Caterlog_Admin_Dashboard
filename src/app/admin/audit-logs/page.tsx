@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Shield, Search } from "lucide-react";
+import { Shield, Search, Download, Eye } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 
 interface AuditRow {
   id: string;
   action: string;
+  reason?: string | null;
   ipAddress: string | null;
   metadata: unknown;
   createdAt: string;
@@ -17,22 +19,41 @@ interface AuditRow {
 export default function AdminAuditLogsPage() {
   const [logs, setLogs] = useState<AuditRow[]>([]);
   const [actionFilter, setActionFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [inspectLog, setInspectLog] = useState<AuditRow | null>(null);
 
   useEffect(() => {
     async function load() {
       setLoading(true);
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ page: String(page), pageSize: "25" });
       if (actionFilter) params.set("action", actionFilter);
       const res = await fetch(`/api/admin/audit-logs?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setLogs(data.logs ?? []);
+        setTotalPages(data.pagination?.totalPages ?? 1);
       }
       setLoading(false);
     }
     load();
-  }, [actionFilter]);
+  }, [actionFilter, page]);
+
+  function exportCsv() {
+    downloadCsv(
+      `caterlog-audit-logs-p${page}.csv`,
+      ["Timestamp", "Action", "Admin", "Target", "IP", "Metadata"],
+      logs.map((l) => [
+        l.createdAt,
+        l.action,
+        l.admin.email,
+        l.targetUser?.email ?? "",
+        l.ipAddress ?? "",
+        JSON.stringify(l.metadata ?? {}),
+      ])
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -45,15 +66,27 @@ export default function AdminAuditLogsPage() {
             Every impersonation session, KYC review, account suspension, and order override is recorded here.
           </p>
         </div>
-        <div className="relative w-full sm:w-64">
-          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
-            placeholder="Filter by action..."
-            className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative w-full sm:w-64">
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={actionFilter}
+              onChange={(e) => {
+                setPage(1);
+                setActionFilter(e.target.value);
+              }}
+              placeholder="Filter by action..."
+              className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs"
+            />
+          </div>
+          <button
+            onClick={exportCsv}
+            disabled={logs.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-white cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" /> CSV
+          </button>
         </div>
       </div>
 
@@ -113,13 +146,18 @@ export default function AdminAuditLogsPage() {
                         <span className="text-slate-400">—</span>
                       )}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-[11px] text-slate-500 max-w-xs truncate">
-                      <div>IP: {log.ipAddress ?? "—"}</div>
-                      {log.metadata ? (
-                        <div className="text-slate-400 truncate">
-                          {JSON.stringify(log.metadata)}
-                        </div>
-                      ) : null}
+                    <td className="px-5 py-3.5 font-mono text-[11px] text-slate-500">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>IP: {log.ipAddress ?? "—"}</span>
+                        {log.metadata ? (
+                          <button
+                            onClick={() => setInspectLog(log)}
+                            className="inline-flex items-center gap-1 rounded bg-slate-100 hover:bg-slate-200 px-2 py-0.5 text-[10px] font-sans font-semibold text-slate-700 cursor-pointer"
+                          >
+                            <Eye className="h-3 w-3" /> View JSON
+                          </button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -127,7 +165,55 @@ export default function AdminAuditLogsPage() {
             </tbody>
           </table>
         </div>
+        {totalPages > 1 && (
+          <div className="px-5 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+            <span>
+              Page {page} of {totalPages}
+            </span>
+            <div className="flex gap-2">
+              <button
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 cursor-pointer"
+              >
+                Prev
+              </button>
+              <button
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {inspectLog && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => setInspectLog(null)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-bold text-slate-900">{inspectLog.action}</div>
+              <button
+                onClick={() => setInspectLog(null)}
+                className="text-xs font-bold text-slate-500 hover:text-slate-900"
+              >
+                Close
+              </button>
+            </div>
+            <pre className="max-h-96 overflow-auto rounded-xl bg-slate-950 text-emerald-300 p-4 text-[11px]">
+              {JSON.stringify(inspectLog.metadata, null, 2)}
+            </pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -16,7 +16,11 @@ export async function GET(req: NextRequest) {
   const q = (sp.get("q") ?? "").trim().toLowerCase();
   const statusFilter = (sp.get("status") ?? "").trim();
 
-  const [vendors, accountUsers, lastMessages] = await Promise.all([
+  const startOfMonth = new Date();
+  startOfMonth.setDate(1);
+  startOfMonth.setHours(0, 0, 0, 0);
+
+  const [vendors, accountUsers, monthlyMessages] = await Promise.all([
     prisma.vendor.findMany({
       orderBy: { createdAt: "desc" },
       select: {
@@ -27,7 +31,15 @@ export async function GET(req: NextRequest) {
         whatsappPhone: true,
         whatsappPhoneId: true,
         wabaId: true,
+        whatsappStatus: true,
+        lastWebhookAt: true,
+        whatsappMonthlyQuotaUsed: true,
         instagramHandle: true,
+        facebookConnected: true,
+        telegramConnected: true,
+        autoFlyerStatus: true,
+        autoFlyerLastRunAt: true,
+        autoFlyerLastError: true,
         createdAt: true,
       },
     }),
@@ -36,6 +48,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.chatMessage.groupBy({
       by: ["vendorId"],
+      where: { createdAt: { gte: startOfMonth } },
       _max: { createdAt: true },
       _count: { _all: true },
     }),
@@ -47,7 +60,7 @@ export async function GET(req: NextRequest) {
       .map((a) => [a.primaryVendorId as string, a])
   );
   const msgByVendor = new Map(
-    lastMessages.map((m) => [
+    monthlyMessages.map((m) => [
       m.vendorId,
       { lastAt: m._max.createdAt, count: m._count._all },
     ])
@@ -56,11 +69,14 @@ export async function GET(req: NextRequest) {
   const allChannels = vendors.map((v) => {
     const owner = ownerByVendor.get(v.id);
     const msg = msgByVendor.get(v.id);
-    const waStatus: WhatsAppConnectionStatus = v.whatsappPhoneId
-      ? "CONNECTED"
-      : v.whatsappPhone
-      ? "PENDING_SETUP"
-      : "DISCONNECTED";
+    const derivedStatus: WhatsAppConnectionStatus =
+      v.whatsappStatus !== "DISCONNECTED"
+        ? v.whatsappStatus
+        : v.whatsappPhoneId
+        ? "CONNECTED"
+        : v.whatsappPhone
+        ? "PENDING_SETUP"
+        : "DISCONNECTED";
 
     return {
       id: owner?.id ?? v.id,
@@ -73,16 +89,16 @@ export async function GET(req: NextRequest) {
       whatsappNumber: v.whatsappPhone,
       whatsappPhoneId: v.whatsappPhoneId,
       wabaId: v.wabaId,
-      whatsappStatus: waStatus,
-      lastWebhookAt: msg?.lastAt ?? null,
-      whatsappMonthlyQuotaUsed: msg?.count ?? 0,
+      whatsappStatus: derivedStatus,
+      lastWebhookAt: v.lastWebhookAt ?? msg?.lastAt ?? null,
+      whatsappMonthlyQuotaUsed: Math.max(v.whatsappMonthlyQuotaUsed, msg?.count ?? 0),
       instagramHandle: v.instagramHandle,
       instagramConnected: Boolean(v.instagramHandle),
-      facebookConnected: false,
-      telegramConnected: false,
-      autoFlyerStatus: "IDLE",
-      autoFlyerLastRunAt: null,
-      autoFlyerLastError: null,
+      facebookConnected: v.facebookConnected,
+      telegramConnected: v.telegramConnected,
+      autoFlyerStatus: v.autoFlyerStatus,
+      autoFlyerLastRunAt: v.autoFlyerLastRunAt,
+      autoFlyerLastError: v.autoFlyerLastError,
     };
   });
 
@@ -105,7 +121,7 @@ export async function GET(req: NextRequest) {
     igConnected: allChannels.filter((u) => u.instagramConnected).length,
     fbConnected: allChannels.filter((u) => u.facebookConnected).length,
     tgConnected: allChannels.filter((u) => u.telegramConnected).length,
-    flyerErrors: 0,
+    flyerErrors: allChannels.filter((u) => u.autoFlyerStatus === "ERROR").length,
   };
 
   return NextResponse.json({ summary, channels });

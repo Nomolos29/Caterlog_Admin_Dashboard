@@ -23,6 +23,7 @@ import {
 
 interface KpiResponse {
   range: string;
+  timeSeries?: Array<{ date: string; gmvNaira: number; orders: number }>;
   ecosystem: {
     totalUsers: number;
     activeUsers: number;
@@ -87,14 +88,24 @@ const RANGES = [
 export default function CommandCenterPage() {
   const [range, setRange] = useState("all");
   const [data, setData] = useState<KpiResponse | null>(null);
+  const [riskFlags, setRiskFlags] = useState<
+    Array<{ severity: string; type: string; title: string; detail: string; href: string }>
+  >([]);
   const [loading, setLoading] = useState(true);
 
   async function fetchKpis(selectedRange: string) {
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/kpis?range=${selectedRange}`);
-      if (res.ok) {
-        setData(await res.json());
+      const [kpiRes, riskRes] = await Promise.all([
+        fetch(`/api/admin/kpis?range=${selectedRange}`),
+        fetch("/api/admin/risk"),
+      ]);
+      if (kpiRes.ok) {
+        setData(await kpiRes.json());
+      }
+      if (riskRes.ok) {
+        const riskJson = await riskRes.json();
+        setRiskFlags(riskJson.flags ?? []);
       }
     } finally {
       setLoading(false);
@@ -415,6 +426,95 @@ export default function CommandCenterPage() {
           </div>
         </div>
       </section>
+
+      {/* 14-Day GMV Velocity Chart + Automated Risk & Fraud Radar */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <section className="lg:col-span-2 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                14-Day GMV &amp; Order Velocity
+              </h2>
+              <p className="text-xs text-slate-500">
+                Daily paid transaction volume across all Caterlog channels
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-0.5">
+              Live Telemetry
+            </span>
+          </div>
+          {(() => {
+            const series = data?.timeSeries ?? [];
+            const maxGmv = Math.max(1, ...series.map((s) => s.gmvNaira));
+            return (
+              <div className="h-44 flex items-end gap-2 pt-4">
+                {series.map((pt) => {
+                  const hPct = Math.max(6, Math.round((pt.gmvNaira / maxGmv) * 100));
+                  return (
+                    <div
+                      key={pt.date}
+                      className="flex-1 flex flex-col items-center gap-1.5 group"
+                      title={`${pt.date}: ${formatNaira(pt.gmvNaira)} (${pt.orders} orders)`}
+                    >
+                      <div className="text-[10px] font-bold text-slate-500 opacity-0 group-hover:opacity-100 transition tabular-nums">
+                        {pt.orders}
+                      </div>
+                      <div className="w-full h-32 flex items-end">
+                        <div
+                          style={{ height: `${hPct}%` }}
+                          className="w-full rounded-t-lg bg-gradient-to-t from-emerald-600 to-teal-400 group-hover:from-indigo-600 group-hover:to-sky-400 transition-all"
+                        />
+                      </div>
+                      <div className="text-[9px] text-slate-400 font-medium">
+                        {pt.date.slice(5)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-slate-900">
+              Risk &amp; Fraud Radar
+            </h2>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                riskFlags.length > 0
+                  ? "bg-rose-100 text-rose-700"
+                  : "bg-emerald-100 text-emerald-700"
+              }`}
+            >
+              {riskFlags.length} Active
+            </span>
+          </div>
+          {riskFlags.length === 0 ? (
+            <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-4 text-xs text-emerald-800">
+              All clear — no high-RTO vendors, dispute clusters, or webhook failures detected.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+              {riskFlags.map((flag, idx) => (
+                <Link
+                  key={idx}
+                  href={flag.href}
+                  className={`block rounded-xl border p-3 transition hover:shadow-xs ${
+                    flag.severity === "HIGH"
+                      ? "bg-rose-50/70 border-rose-200 text-rose-900"
+                      : "bg-amber-50/70 border-amber-200 text-amber-900"
+                  }`}
+                >
+                  <div className="text-xs font-bold">{flag.title}</div>
+                  <div className="text-[11px] opacity-80 mt-0.5">{flag.detail}</div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

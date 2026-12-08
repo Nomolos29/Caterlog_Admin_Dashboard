@@ -1,4 +1,5 @@
 import { SignJWT, jwtVerify } from "jose";
+import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { NextRequest } from "next/server";
@@ -45,8 +46,65 @@ export interface SessionPayload {
   fullName: string;
   type: "admin_session" | "pending_2fa" | "impersonation";
   twoFactorVerified?: boolean;
+  sessionId?: string;
   impersonatedBy?: string;
   targetUserId?: string;
+  impersonationMode?: "READ_ONLY" | "WRITE";
+}
+
+export function hashSessionToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+export async function createAdminSession(params: {
+  userId: string;
+  token: string;
+  ipAddress?: string;
+  userAgent?: string;
+  ttlMs?: number;
+}) {
+  const ttlMs = params.ttlMs ?? 8 * 60 * 60 * 1000;
+  return prisma.adminSession.create({
+    data: {
+      userId: params.userId,
+      tokenHash: hashSessionToken(params.token),
+      ipAddress: params.ipAddress ?? null,
+      userAgent: params.userAgent?.slice(0, 250) ?? null,
+      expiresAt: new Date(Date.now() + ttlMs),
+    },
+  });
+}
+
+export async function revokeAdminSessionByToken(token: string) {
+  try {
+    await prisma.adminSession.updateMany({
+      where: { tokenHash: hashSessionToken(token), revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  } catch {
+    // Ignore if session row doesn't exist
+  }
+}
+
+export async function revokeAllUserSessions(userId: string) {
+  return prisma.adminSession.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+async function isSessionRevoked(token: string, sessionId?: string): Promise<boolean> {
+  if (!sessionId) return false;
+  const sessionRow = await prisma.adminSession.findFirst({
+    where: {
+      OR: [{ id: sessionId }, { tokenHash: hashSessionToken(token) }],
+    },
+    select: { revokedAt: true, expiresAt: true },
+  });
+  if (!sessionRow) return true;
+  if (sessionRow.revokedAt !== null) return true;
+  if (sessionRow.expiresAt.getTime() < Date.now()) return true;
+  return false;
 }
 
 export async function hashPassword(plaintext: string): Promise<string> {
@@ -149,6 +207,10 @@ export async function getAdminSessionFromCookies(): Promise<SessionPayload | nul
     return null;
   }
 
+  if (await isSessionRevoked(token, payload.sessionId)) {
+    return null;
+  }
+
   return {
     userId: user.id,
     email: user.email,
@@ -156,6 +218,7 @@ export async function getAdminSessionFromCookies(): Promise<SessionPayload | nul
     fullName: user.fullName,
     type: "admin_session",
     twoFactorVerified: Boolean(payload.twoFactorVerified),
+    sessionId: payload.sessionId,
   };
 }
 
@@ -217,6 +280,10 @@ export async function requireAdminApi(
     return { ok: false, status: 401, error: "2FA-verified session required" };
   }
 
+  if (await isSessionRevoked(token, payload.sessionId)) {
+    return { ok: false, status: 401, error: "Session has been revoked. Please sign in again." };
+  }
+
   if (!allowedRoles.includes(user.role)) {
     return {
       ok: false,
@@ -234,6 +301,7 @@ export async function requireAdminApi(
       fullName: user.fullName,
       type: "admin_session",
       twoFactorVerified: Boolean(payload.twoFactorVerified),
+      sessionId: payload.sessionId,
     },
     ipAddress: getClientIp(req),
   };

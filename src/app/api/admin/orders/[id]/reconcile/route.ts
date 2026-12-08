@@ -75,7 +75,9 @@ export async function POST(
 
   await recordAuditLog({
     adminId: auth.session.userId,
+    orderId: order.id,
     action: "ORDER_OVERRIDE",
+    reason,
     ipAddress: auth.ipAddress,
     metadata: {
       orderId: order.id,

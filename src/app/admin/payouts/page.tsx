@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Landmark, Download, RefreshCw } from "lucide-react";
+import { Landmark, Download, RefreshCw, Search, RotateCcw, PauseCircle, CheckCircle2, XCircle } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 
 interface PayoutRow {
@@ -25,6 +25,17 @@ interface PayoutRow {
   };
 }
 
+function statusBadge(status: string) {
+  const s = status.toUpperCase();
+  if (s === "FAILED" || s === "CANCELLED") {
+    return "bg-rose-50 border-rose-200 text-rose-700";
+  }
+  if (s === "ON_HOLD" || s === "PENDING" || s === "PENDING_GATEWAY") {
+    return "bg-amber-50 border-amber-200 text-amber-800";
+  }
+  return "bg-emerald-50 border-emerald-200 text-emerald-700";
+}
+
 export default function PayoutsLedgerPage() {
   const [payouts, setPayouts] = useState<PayoutRow[]>([]);
   const [summary, setSummary] = useState({
@@ -34,27 +45,57 @@ export default function PayoutsLedgerPage() {
     totalNetNaira: 0,
   });
   const [statusFilter, setStatusFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadPayouts = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ page: String(page), pageSize: "30" });
       if (statusFilter) params.set("status", statusFilter);
+      if (search.trim()) params.set("q", search.trim());
       const res = await fetch(`/api/admin/payouts?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setPayouts(data.payouts ?? []);
-        setSummary(data.summary ?? summary);
+        if (data.summary) setSummary(data.summary);
+        setTotalPages(data.pagination?.totalPages ?? 1);
       }
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, search, page]);
 
   useEffect(() => {
     loadPayouts();
   }, [loadPayouts]);
+
+  async function runAction(payoutId: string, action: string) {
+    const reason = window.prompt(`Audit reason for ${action}:`);
+    if (reason === null) return;
+    setBusyId(payoutId);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/payouts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ payoutId, action, reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice({ type: "err", text: data.error || "Action failed" });
+      } else {
+        setNotice({ type: "ok", text: data.message || `Payout updated to ${data.status}.` });
+        await loadPayouts();
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   function exportCsv() {
     downloadCsv(
@@ -94,7 +135,7 @@ export default function PayoutsLedgerPage() {
             Vendor Payouts &amp; Withdrawals Ledger
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Track every bank withdrawal, Monnify settlement fee, OTP verification, and net payout across merchants.
+            Track, retry, hold, or settle bank withdrawals via Monnify with full audit trails.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -131,17 +172,47 @@ export default function PayoutsLedgerPage() {
         />
       </div>
 
-      <div className="flex items-center gap-3">
+      {notice && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs font-semibold ${
+            notice.type === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+            placeholder="Search reference, vendor, account number..."
+            className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs text-slate-800"
+          />
+        </div>
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            setStatusFilter(e.target.value);
+          }}
           className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700"
         >
           <option value="">All Payout States</option>
           <option value="DISPATCHED">DISPATCHED</option>
           <option value="SETTLED">SETTLED</option>
           <option value="PENDING">PENDING</option>
+          <option value="PENDING_GATEWAY">PENDING_GATEWAY</option>
+          <option value="ON_HOLD">ON_HOLD</option>
           <option value="FAILED">FAILED</option>
+          <option value="CANCELLED">CANCELLED</option>
         </select>
       </div>
 
@@ -155,18 +226,19 @@ export default function PayoutsLedgerPage() {
                 <th className="px-4 py-3.5">Destination Bank</th>
                 <th className="px-4 py-3.5">Gross / Net</th>
                 <th className="px-4 py-3.5">Status</th>
+                <th className="px-4 py-3.5 text-right">Controls</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
                     Loading payouts ledger...
                   </td>
                 </tr>
               ) : payouts.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-5 py-12 text-center text-slate-400">
                     <Landmark className="h-6 w-6 text-slate-300 mx-auto mb-2" />
                     No withdrawal records found.
                   </td>
@@ -206,9 +278,53 @@ export default function PayoutsLedgerPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3.5">
-                      <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${statusBadge(
+                          p.status
+                        )}`}
+                      >
                         {p.status}
                       </span>
+                    </td>
+                    <td className="px-4 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        {p.status !== "SETTLED" && p.status !== "CANCELLED" && (
+                          <>
+                            <button
+                              disabled={busyId === p.id}
+                              onClick={() => runAction(p.id, "RETRY_PAYOUT")}
+                              title="Retry Monnify Disbursement"
+                              className="rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 p-1.5 text-indigo-700 cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              disabled={busyId === p.id}
+                              onClick={() => runAction(p.id, "HOLD_PAYOUT")}
+                              title="Place Payout On Hold"
+                              className="rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 p-1.5 text-amber-700 cursor-pointer disabled:opacity-50"
+                            >
+                              <PauseCircle className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              disabled={busyId === p.id}
+                              onClick={() => runAction(p.id, "MARK_SETTLED")}
+                              title="Mark Manually Settled"
+                              className="rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 p-1.5 text-emerald-700 cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              disabled={busyId === p.id}
+                              onClick={() => runAction(p.id, "CANCEL_PAYOUT")}
+                              title="Cancel Payout"
+                              className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 p-1.5 text-rose-700 cursor-pointer disabled:opacity-50"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -216,6 +332,29 @@ export default function PayoutsLedgerPage() {
             </tbody>
           </table>
         </div>
+        {totalPages > 1 && (
+          <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+            <span>
+              Page {page} of {totalPages}
+            </span>
+            <div className="flex gap-2">
+              <button
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 cursor-pointer"
+              >
+                Prev
+              </button>
+              <button
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                className="rounded-lg border border-slate-200 px-3 py-1 disabled:opacity-40 cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

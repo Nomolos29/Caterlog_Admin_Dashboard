@@ -10,22 +10,46 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
-  const [pendingKyc, frozenDisputes, brokenWhatsapp, awaitingPickup] =
-    await Promise.all([
-      prisma.vendor.count({ where: { verificationStatus: "PENDING_REVIEW" } }),
-      prisma.order.count({ where: { escrowStatus: "FROZEN_DISPUTE" } }),
-      prisma.vendor.count({ where: { whatsappPhoneId: null } }),
-      prisma.order.count({
-        where: {
-          status: { in: ["PAID", "PROCESSING"] },
-        },
-      }),
-    ]);
+  const [
+    pendingKyc,
+    frozenDisputes,
+    brokenWhatsapp,
+    awaitingPickup,
+    pendingApprovals,
+    openDisputes,
+    failedWebhooks,
+  ] = await Promise.all([
+    prisma.vendor.count({ where: { verificationStatus: "PENDING_REVIEW" } }),
+    prisma.order.count({ where: { escrowStatus: "FROZEN_DISPUTE" } }),
+    prisma.vendor.count({
+      where: {
+        OR: [
+          { whatsappStatus: { in: ["TOKEN_EXPIRED", "DISCONNECTED"] } },
+          { whatsappPhoneId: null },
+        ],
+      },
+    }),
+    prisma.order.count({
+      where: {
+        status: { in: ["PAID", "PROCESSING"] },
+      },
+    }),
+    prisma.approvalRequest.count({ where: { status: "PENDING" } }),
+    prisma.disputeCase.count({
+      where: { status: { in: ["OPEN", "UNDER_REVIEW", "ESCALATED"] } },
+    }),
+    prisma.webhookEventLog.count({
+      where: { OR: [{ status: "FAILED" }, { signatureValid: false }] },
+    }),
+  ]);
 
   return NextResponse.json({
     pendingKyc,
     frozenDisputes,
     brokenWhatsapp,
     awaitingPickup,
+    pendingApprovals,
+    openDisputes,
+    failedWebhooks,
   });
 }

@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Package, Truck, Landmark, History, FileCode2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Package,
+  Truck,
+  Landmark,
+  History,
+  FileCode2,
+  ShieldAlert,
+  RefreshCw,
+} from "lucide-react";
 
 interface OrderDetailPayload {
   order: {
@@ -64,20 +73,93 @@ interface OrderDetailPayload {
   }>;
 }
 
+const ORDER_STATUSES = [
+  "PENDING_PAYMENT",
+  "PARTIALLY_PAID",
+  "PAID",
+  "PROCESSING",
+  "OUT_FOR_DELIVERY",
+  "FULFILLED",
+  "DELIVERED",
+  "RETURN_TO_ORIGIN",
+  "CANCELLED",
+  "REFUNDED",
+];
+
 export default function OrderDetailPage() {
   const params = useParams<{ id: string }>();
   const [data, setData] = useState<OrderDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [overrideStatus, setOverrideStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    const res = await fetch(`/api/admin/orders/${params.id}`);
+    if (res.ok) {
+      const json = await res.json();
+      setData(json);
+      setOverrideStatus(json.order?.status ?? "");
+    }
+    setLoading(false);
+  }, [params.id]);
 
   useEffect(() => {
-    async function load() {
-      setLoading(true);
-      const res = await fetch(`/api/admin/orders/${params.id}`);
-      if (res.ok) setData(await res.json());
-      setLoading(false);
-    }
     load();
-  }, [params.id]);
+  }, [load]);
+
+  async function runEscrow(action: string) {
+    const reason = window.prompt(`Enter audit reason for ${action}:`);
+    if (!reason || reason.trim().length < 3) return;
+    let refundAmountNaira: number | undefined;
+    if (action === "ESCROW_REFUND_PARTIAL") {
+      const amt = window.prompt("Enter partial refund amount in Naira (NGN):");
+      if (!amt) return;
+      refundAmountNaira = Number(amt);
+    }
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${params.id}/escrow`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, reason, refundAmountNaira }),
+      });
+      const json = await res.json();
+      setNotice({
+        type: res.ok ? "ok" : "err",
+        text: json.message || json.error || "Action processed",
+      });
+      if (res.ok) await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runStatusOverride() {
+    const reason = window.prompt(`Audit reason for overriding order status to ${overrideStatus}:`);
+    if (!reason) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${params.id}/reconcile`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: overrideStatus, reason }),
+      });
+      const json = await res.json();
+      setNotice({
+        type: res.ok ? "ok" : "err",
+        text: res.ok
+          ? `Order status overridden to ${overrideStatus}.`
+          : json.error || "Override failed",
+      });
+      if (res.ok) await load();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -135,6 +217,93 @@ export default function OrderDetailPage() {
           <div className="text-xs text-emerald-700 font-medium">
             Paid: ₦{order.amountPaidNaira.toLocaleString()} · Delivery: ₦
             {order.shippingFeeNaira.toLocaleString()}
+          </div>
+        </div>
+      </div>
+
+      {/* Super Admin Live Controls */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <ShieldAlert className="h-4 w-4 text-rose-600" />
+            Super Admin Escrow &amp; Reconciliation Controls
+          </div>
+          <button
+            onClick={load}
+            className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {notice && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+              notice.type === "ok"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-rose-50 border-rose-200 text-rose-800"
+            }`}
+          >
+            {notice.text}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            disabled={busy}
+            onClick={() => runEscrow("FORCE_PAYMENT_RECHECK")}
+            className="rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            Force Monnify Re-Check
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => runEscrow("ESCROW_FREEZE")}
+            className="rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            Freeze Escrow
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => runEscrow("ESCROW_RELEASE")}
+            className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            Release Escrow
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => runEscrow("ESCROW_REFUND_PARTIAL")}
+            className="rounded-xl bg-orange-600 hover:bg-orange-700 text-white px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            Partial Refund
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => runEscrow("ESCROW_REFUND_FULL")}
+            className="rounded-xl bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            Full Refund + Restore Stock
+          </button>
+
+          <div className="flex items-center gap-1.5 ml-auto">
+            <select
+              value={overrideStatus}
+              onChange={(e) => setOverrideStatus(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800"
+            >
+              {ORDER_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <button
+              disabled={busy || overrideStatus === order.status}
+              onClick={runStatusOverride}
+              className="rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white px-3 py-2 text-xs font-bold cursor-pointer"
+            >
+              Override Status
+            </button>
           </div>
         </div>
       </div>

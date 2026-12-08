@@ -176,8 +176,47 @@ export async function GET(req: NextRequest) {
   const txSumKobo = paidTransactions._sum.amountPaidKobo ?? 0n;
   const effectiveGmvKobo = gmvKobo > 0n ? gmvKobo : txSumKobo;
 
+  const [subInvoiceAgg, recent14dOrders] = await Promise.all([
+    prisma.subscriptionInvoice.aggregate({
+      where: {
+        status: "PAID",
+        ...(dateFilter ? { paidAt: dateFilter } : {}),
+      },
+      _sum: { amountNgnKobo: true },
+    }),
+    prisma.order.findMany({
+      where: {
+        createdAt: { gte: new Date(Date.now() - 14 * 24 * 60 * 60 * 1000) },
+      },
+      select: { createdAt: true, totalAmountKobo: true, amountPaidKobo: true, status: true },
+    }),
+  ]);
+
+  const subscriptionRevenueKobo = subInvoiceAgg._sum.amountNgnKobo ?? 0n;
+  const totalPlatformRevenueKobo = splitRevenueKobo + subscriptionRevenueKobo;
+
+  // Build 14-day daily GMV & Orders time series
+  const dailyMap = new Map<string, { date: string; gmvNaira: number; orders: number }>();
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 24 * 60 * 60 * 1000);
+    const key = d.toISOString().slice(0, 10);
+    dailyMap.set(key, { date: key, gmvNaira: 0, orders: 0 });
+  }
+  for (const o of recent14dOrders) {
+    const key = o.createdAt.toISOString().slice(0, 10);
+    const bucket = dailyMap.get(key);
+    if (bucket) {
+      bucket.orders += 1;
+      if (paidStatuses.has(o.status)) {
+        const base = o.amountPaidKobo > 0n ? o.amountPaidKobo : o.totalAmountKobo;
+        bucket.gmvNaira += koboToNairaNumber(base);
+      }
+    }
+  }
+
   return NextResponse.json({
     range,
+    timeSeries: Array.from(dailyMap.values()),
     ecosystem: {
       totalUsers: totalRegisteredUsers,
       activeUsers,
@@ -198,9 +237,9 @@ export async function GET(req: NextRequest) {
     },
     financials: {
       gmvNaira: koboToNairaNumber(effectiveGmvKobo),
-      platformRevenueNaira: koboToNairaNumber(splitRevenueKobo),
+      platformRevenueNaira: koboToNairaNumber(totalPlatformRevenueKobo),
       splitFeeRevenueNaira: koboToNairaNumber(splitRevenueKobo),
-      subscriptionRevenueNaira: 0,
+      subscriptionRevenueNaira: koboToNairaNumber(subscriptionRevenueKobo),
       escrowHeldNaira: koboToNairaNumber(escrowHeldKobo),
       escrowHeldCount,
       treasuryNgnConvertedNaira: koboToNairaNumber(

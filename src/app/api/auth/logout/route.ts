@@ -6,9 +6,15 @@ import {
   getAdminSessionFromCookies,
   getClientIp,
   recordAuditLog,
+  revokeAdminSessionByToken,
 } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
+  const token = req.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+  if (token) {
+    await revokeAdminSessionByToken(token);
+  }
+
   const session = await getAdminSessionFromCookies();
   if (session) {
     await recordAuditLog({

@@ -518,6 +518,15 @@ model Vendor {
   settlementBankName    String?
   tinNumber             String?
   role                  String                  @default("reseller")
+  trustLevel            Int                     @default(0)
+  whatsappStatus        WhatsAppConnectionStatus @default(DISCONNECTED)
+  lastWebhookAt         DateTime?
+  whatsappMonthlyQuotaUsed Int                  @default(0)
+  facebookConnected     Boolean                 @default(false)
+  telegramConnected     Boolean                 @default(false)
+  autoFlyerStatus       String                  @default("IDLE")
+  autoFlyerLastRunAt    DateTime?
+  autoFlyerLastError    String?
   ChatMessage           ChatMessage[]
   ChatSession           ChatSession[]
   CommerceEvent         CommerceEvent[]
@@ -594,6 +603,11 @@ model VendorKycSubmission {
   instagramHandle     String?
   cacDocumentUploaded Boolean            @default(true)
   idDocumentUploaded  Boolean            @default(true)
+  cacDocumentUrl      String?
+  idDocumentUrl       String?
+  bvnVerified         Boolean            @default(false)
+  ninVerified         Boolean            @default(false)
+  providerVerificationRef String?
   status              VerificationStatus @default(PENDING_REVIEW)
   reviewerNotes       String?
   submittedAt         DateTime           @default(now())
@@ -659,6 +673,10 @@ model User {
   lastLoginIp           String?
   loginCount            Int                      @default(0)
   failedLoginAttempts      Int                      @default(0)
+  lockedUntil              DateTime?
+  lastTotpStep             Int?
+  passwordResetToken       String?
+  passwordResetExpiresAt   DateTime?
   twoFactorSecret          String?
   twoFactorEnabled         Boolean                  @default(false)
   twoFactorBackupCodes     Json?
@@ -706,6 +724,7 @@ model User {
   adminActions          AdminAuditLog[]          @relation("AdminActor")
   impersonatedLogs      AdminAuditLog[]          @relation("TargetUser")
   directoryEntry        Users?
+  sessions              AdminSession[]
 
   @@index([role, isActive])
   @@index([whatsappStatus])
@@ -754,9 +773,102 @@ model PlatformSetting {
   standardTierUsd     Float    @default(10)
   growthTierUsd       Float    @default(15)
   proConciergeTierUsd Float    @default(20)
-  maintenanceMode     Boolean  @default(false)
-  updatedById         String?  @db.Uuid
-  updatedAt           DateTime @updatedAt
+  maintenanceMode           Boolean  @default(false)
+  pausePayouts              Boolean  @default(false)
+  pauseNewSignups           Boolean  @default(false)
+  pauseWhatsappBot          Boolean  @default(false)
+  makerCheckerThresholdKobo BigInt   @default(5000000)
+  ipAllowlist               Json     @default("[]")
+  updatedById               String?  @db.Uuid
+  updatedAt                 DateTime @updatedAt
+}
+
+model AdminSession {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  tokenHash    String    @unique
+  ipAddress    String?
+  userAgent    String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  lastActiveAt DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+}
+
+model ApprovalRequest {
+  id            String    @id @default(uuid()) @db.Uuid
+  action        String
+  entityType    String
+  entityId      String
+  amountKobo    BigInt?
+  payload       Json
+  reason        String
+  status        String    @default("PENDING")
+  requestedById String    @db.Uuid
+  reviewedById  String?   @db.Uuid
+  reviewNotes   String?
+  executedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([requestedById])
+}
+
+model SubscriptionInvoice {
+  id            String    @id @default(uuid()) @db.Uuid
+  vendorId      String    @db.Uuid
+  accountUserId String?   @db.Uuid
+  tier          String
+  amountUsd     Float
+  amountNgnKobo BigInt
+  fxRate        Float
+  status        String    @default("PAID")
+  gatewayRef    String?   @unique
+  periodStart   DateTime
+  periodEnd     DateTime
+  paidAt        DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([vendorId, status])
+  @@index([status, periodEnd])
+}
+
+model DisputeCase {
+  id              String    @id @default(uuid()) @db.Uuid
+  orderId         String    @db.Uuid
+  vendorId        String    @db.Uuid
+  buyerPhone      String?
+  category        String    @default("NON_DELIVERY")
+  priority        String    @default("MEDIUM")
+  status          String    @default("OPEN")
+  summary         String
+  resolutionNotes String?
+  assignedToId    String?   @db.Uuid
+  slaDueAt        DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status, priority, createdAt])
+  @@index([orderId])
+  @@index([vendorId])
+}
+
+model PlatformBroadcast {
+  id             String   @id @default(uuid()) @db.Uuid
+  title          String
+  message        String
+  channel        String   @default("IN_APP")
+  audience       String   @default("ALL")
+  recipientCount Int      @default(0)
+  sentById       String   @db.Uuid
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 model ResellerProductListing {

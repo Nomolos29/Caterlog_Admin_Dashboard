@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import {
   IMPERSONATION_COOKIE,
+  isStaffRole,
   recordAuditLog,
   requireAdminApi,
   signImpersonationToken,
   verifyToken,
 } from "@/lib/auth";
+import { resolvePlatformOrStaffUser } from "@/lib/platform-user";
 
 export async function POST(req: NextRequest) {
   const auth = await requireAdminApi(req, {
@@ -30,16 +31,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const target = await prisma.user.findUnique({ where: { id: targetUserId } });
+  const target = await resolvePlatformOrStaffUser(targetUserId);
   if (!target) {
     return NextResponse.json({ error: "Target user not found" }, { status: 404 });
   }
 
-  if (
-    target.role === "SUPER_ADMIN" ||
-    target.role === "SUPPORT_AGENT" ||
-    target.role === "FINANCE_OFFICER"
-  ) {
+  if (isStaffRole(target.role)) {
     return NextResponse.json(
       { error: "Cannot impersonate internal staff accounts" },
       { status: 403 }
@@ -57,17 +54,25 @@ export async function POST(req: NextRequest) {
 
   await recordAuditLog({
     adminId: auth.session.userId,
-    targetUserId: target.id,
+    targetUserId: target.legacyUserId,
     action: "IMPERSONATE_START",
     reason,
     ipAddress: auth.ipAddress,
-    metadata: { reason, targetEmail: target.email, targetRole: target.role },
+    metadata: {
+      reason,
+      source: target.source,
+      accountUserId: target.accountUserId,
+      vendorId: target.vendorId,
+      targetEmail: target.email,
+      targetRole: target.role,
+    },
   });
 
   const res = NextResponse.json({
     ok: true,
     impersonation: {
       targetUserId: target.id,
+      vendorId: target.vendorId,
       email: target.email,
       fullName: target.fullName,
       businessName: target.businessName,
@@ -94,12 +99,19 @@ export async function DELETE(req: NextRequest) {
 
   const impToken = req.cookies.get(IMPERSONATION_COOKIE)?.value;
   const parsed = impToken ? await verifyToken(impToken) : null;
+  const target = parsed?.targetUserId
+    ? await resolvePlatformOrStaffUser(parsed.targetUserId)
+    : null;
 
   await recordAuditLog({
     adminId: auth.session.userId,
-    targetUserId: parsed?.targetUserId ?? null,
+    targetUserId: target?.legacyUserId ?? null,
     action: "IMPERSONATE_END",
     ipAddress: auth.ipAddress,
+    metadata: {
+      targetUserId: parsed?.targetUserId ?? null,
+      targetEmail: parsed?.email ?? null,
+    },
   });
 
   const res = NextResponse.json({ ok: true });
