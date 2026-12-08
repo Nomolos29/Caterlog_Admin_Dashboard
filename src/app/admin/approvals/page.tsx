@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CheckSquare, CheckCircle2, XCircle, RefreshCw, ShieldAlert } from "lucide-react";
+import { useDialog } from "@/components/DialogProvider";
 
 interface ApprovalItem {
   id: string;
@@ -18,6 +19,7 @@ interface ApprovalItem {
 }
 
 export default function ApprovalsPage() {
+  const dialog = useDialog();
   const [requests, setRequests] = useState<ApprovalItem[]>([]);
   const [summary, setSummary] = useState({ pending: 0, approved: 0, rejected: 0 });
   const [statusFilter, setStatusFilter] = useState("PENDING");
@@ -47,9 +49,18 @@ export default function ApprovalsPage() {
   }, [statusFilter]);
 
   async function decide(requestId: string, decision: "APPROVE" | "REJECT") {
-    const notes = window.prompt(
-      `${decision === "APPROVE" ? "Approval" : "Rejection"} review note (optional):`
-    );
+    const notes = await dialog.prompt({
+      title: decision === "APPROVE" ? "Approve & Execute Request" : "Reject Request",
+      description:
+        decision === "APPROVE"
+          ? "Approving will immediately execute this high-value action under Maker-Checker sign-off."
+          : "Provide a brief reason for rejecting this request.",
+      inputLabel: "Reviewer Notes (Optional)",
+      placeholder: "e.g., Verified Monnify receipt and dispute evidence",
+      inputType: "textarea",
+      confirmLabel: decision === "APPROVE" ? "Approve & Execute" : "Reject Request",
+      tone: decision === "REJECT" ? "danger" : "default",
+    });
     if (notes === null) return;
     setBusyId(requestId);
     setMessage(null);

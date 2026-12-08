@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ShieldBan, Ban, FileDown, Trash2, Plus, MessageSquareOff } from "lucide-react";
+import { useDialog } from "@/components/DialogProvider";
 
 interface BlacklistRow {
   id: string;
@@ -25,6 +26,7 @@ interface BlockedWaRow {
 }
 
 export default function SafetyAndBlacklistPage() {
+  const dialog = useDialog();
   const [blacklist, setBlacklist] = useState<BlacklistRow[]>([]);
   const [blockedWa, setBlockedWa] = useState<BlockedWaRow[]>([]);
   const [vendors, setVendors] = useState<Array<{ id: string; businessName: string }>>([]);
@@ -105,7 +107,16 @@ export default function SafetyAndBlacklistPage() {
   }
 
   async function removeEntry(type: "WHATSAPP" | "BLACKLIST", id: string) {
-    if (!window.confirm("Remove this block/blacklist entry?")) return;
+    const ok = await dialog.confirm({
+      title: type === "WHATSAPP" ? "Unblock WhatsApp Number?" : "Remove from Permanent Blacklist?",
+      description:
+        type === "WHATSAPP"
+          ? "This phone number will be allowed to message Caterlog stores again (and unblocked on Meta API if configured)."
+          : "Removing this entry allows these identifiers to register on Caterlog again.",
+      confirmLabel: type === "WHATSAPP" ? "Unblock Number" : "Remove Entry",
+      tone: "warning",
+    });
+    if (!ok) return;
     await fetch("/api/admin/safety", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },

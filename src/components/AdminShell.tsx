@@ -31,6 +31,7 @@ import {
   Database,
   BarChart3,
 } from "lucide-react";
+import { DialogProvider } from "@/components/DialogProvider";
 
 export interface AdminUserInfo {
   userId: string;
@@ -536,7 +537,7 @@ export function AdminShell({
           </header>
 
           <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
-            {children}
+            <DialogProvider>{children}</DialogProvider>
           </main>
         </div>
       </div>

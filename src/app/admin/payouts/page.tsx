@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Landmark, Download, RefreshCw, Search, RotateCcw, PauseCircle, CheckCircle2, XCircle } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 import { ActionMenu } from "@/components/ActionMenu";
+import { useDialog } from "@/components/DialogProvider";
 
 interface PayoutRow {
   id: string;
@@ -38,6 +39,7 @@ function statusBadge(status: string) {
 }
 
 export default function PayoutsLedgerPage() {
+  const dialog = useDialog();
   const [payouts, setPayouts] = useState<PayoutRow[]>([]);
   const [summary, setSummary] = useState({
     totalCount: 0,
@@ -76,8 +78,18 @@ export default function PayoutsLedgerPage() {
   }, [loadPayouts]);
 
   async function runAction(payoutId: string, action: string) {
-    const reason = window.prompt(`Audit reason for ${action}:`);
-    if (reason === null) return;
+    const reason = await dialog.prompt({
+      title: `Confirm ${action.replace(/_/g, " ")}`,
+      description: "Provide an audit note for this payout action.",
+      inputLabel: "Audit Reason",
+      placeholder: "e.g., Re-dispatched after bank downtime resolved",
+      inputType: "textarea",
+      required: true,
+      minLength: 3,
+      confirmLabel: "Execute Action",
+      tone: action === "CANCEL_PAYOUT" ? "danger" : action === "HOLD_PAYOUT" ? "warning" : "default",
+    });
+    if (!reason) return;
     setBusyId(payoutId);
     setNotice(null);
     try {

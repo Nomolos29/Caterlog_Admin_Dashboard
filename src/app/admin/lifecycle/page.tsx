@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { Database, Trash2, Clock, RefreshCw, Sparkles, Eye } from "lucide-react";
 import { ActionMenu } from "@/components/ActionMenu";
+import { useDialog } from "@/components/DialogProvider";
 
 interface DormantAccount {
   id: string;
@@ -21,6 +22,7 @@ interface DormantAccount {
 }
 
 export default function LifecycleAndStoragePage() {
+  const dialog = useDialog();
   const [days, setDays] = useState(90);
   const [storage, setStorage] = useState({
     chatMessages: 0,
@@ -53,11 +55,19 @@ export default function LifecycleAndStoragePage() {
   }, [load]);
 
   async function runMaintenance(action: "MARK_DORMANT_AND_WARN" | "PRUNE_STORAGE") {
-    const label =
-      action === "PRUNE_STORAGE"
-        ? "Prune expired OTPs, 30d+ expired sessions, 90d+ processed webhooks, and 180d+ chat logs?"
-        : `Mark all accounts inactive > ${days} days as DORMANT, pause their stores, and notify them?`;
-    if (!window.confirm(label)) return;
+    const ok = await dialog.confirm({
+      title:
+        action === "PRUNE_STORAGE"
+          ? "Prune Stale Database Logs?"
+          : `Sweep Dormant Accounts (> ${days} Days)?`,
+      description:
+        action === "PRUNE_STORAGE"
+          ? "Permanently deletes expired OTPs, 30d+ expired sessions, 90d+ processed webhooks, and 180d+ chat logs to reclaim Postgres space."
+          : `Marks all accounts inactive for more than ${days} days as DORMANT, pauses their stores, and sends a reactivation notification.`,
+      confirmLabel: action === "PRUNE_STORAGE" ? "Prune Logs Now" : "Run Dormant Sweep",
+      tone: action === "PRUNE_STORAGE" ? "warning" : "default",
+    });
+    if (!ok) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -75,7 +85,14 @@ export default function LifecycleAndStoragePage() {
   }
 
   async function deleteAccount(id: string, name: string) {
-    if (!window.confirm(`Delete/Anonymize dormant account ${name}?`)) return;
+    const ok = await dialog.confirm({
+      title: `Delete / Anonymize ${name}?`,
+      description:
+        "Zero-transaction accounts are hard-deleted immediately. Accounts with order/payout history are soft-deleted and PII-anonymized.",
+      confirmLabel: "Proceed",
+      tone: "danger",
+    });
+    if (!ok) return;
     const res = await fetch(`/api/admin/users/${id}/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

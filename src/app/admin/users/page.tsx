@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 import { ActionMenu, type ActionMenuItem } from "@/components/ActionMenu";
+import { useDialog } from "@/components/DialogProvider";
 
 interface UserRow {
   id: string;
@@ -64,6 +65,7 @@ const TRUST_LABELS: Record<number, { label: string; style: string }> = {
 
 export default function AdminUsersTablePage() {
   const router = useRouter();
+  const dialog = useDialog();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [scope, setScope] = useState<"platform" | "staff">("platform");
   const [adminRole, setAdminRole] = useState<string>("SUPER_ADMIN");
@@ -163,23 +165,43 @@ export default function AdminUsersTablePage() {
     let enable: boolean | undefined;
 
     if (action === "BAN") {
-      const r = window.prompt(
-        `PERMANENT BAN & BLACKLIST for ${user.businessName || user.fullName} (${user.email}).\nEnter mandatory audit reason (min 4 chars):`
-      );
-      if (!r || r.trim().length < 4) return;
-      reason = r.trim();
+      const r = await dialog.prompt({
+        title: "Permanent Ban & Blacklist",
+        description: `Permanently ban ${user.businessName || user.fullName} (${user.email}), disable their store/bot, and blacklist their identifiers.`,
+        inputLabel: "Mandatory Audit Reason",
+        placeholder: "e.g., Confirmed buyer fraud / fake payment receipts",
+        inputType: "textarea",
+        required: true,
+        minLength: 4,
+        confirmLabel: "Ban & Blacklist",
+        tone: "danger",
+      });
+      if (!r) return;
+      reason = r;
     } else if (action === "DELETE_ACCOUNT") {
-      const ok = window.confirm(
-        `Delete ${user.businessName || user.fullName}?\n\n• 0 financial records → Permanently Hard-Deleted.\n• ≥1 orders/payouts → Soft-Deleted & PII Anonymized (financial ledger preserved).`
-      );
+      const ok = await dialog.confirm({
+        title: `Delete ${user.businessName || user.fullName}?`,
+        description:
+          "• 0 financial records → Permanently Hard-Deleted to reclaim DB space.\n• ≥1 orders/payouts → Soft-Deleted & PII Anonymized (financial ledger preserved for CBN/FIRS compliance).",
+        confirmLabel: "Proceed with Deletion",
+        tone: "danger",
+      });
       if (!ok) return;
       reason = "Super Admin requested account deletion";
     } else if (action === "TOGGLE_CONSERVATORSHIP") {
-      const r = window.prompt(
-        `Activate Emergency Business Conservatorship for ${user.businessName || user.fullName}?\nThis locks out the owner and gives Super Admin exclusive control.\nEnter reason:`
-      );
-      if (!r || r.trim().length < 4) return;
-      reason = r.trim();
+      const r = await dialog.prompt({
+        title: "Activate Emergency Conservatorship",
+        description: `Lock out ${user.businessName || user.fullName} and grant exclusive business control to Super Admin.`,
+        inputLabel: "Audit Reason",
+        placeholder: "e.g., Unresponsive vendor with open paid orders",
+        inputType: "textarea",
+        required: true,
+        minLength: 4,
+        confirmLabel: "Take Full Control",
+        tone: "warning",
+      });
+      if (!r) return;
+      reason = r;
       enable = true;
     }
 

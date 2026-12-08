@@ -3,9 +3,29 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Package, ShoppingBag, Bot, LogOut, Save, UserCheck } from "lucide-react";
+import {
+  Package,
+  ShoppingBag,
+  Bot,
+  LogOut,
+  Save,
+  UserCheck,
+  Store,
+  Truck,
+  Tag,
+  Link2,
+  Users,
+  Sparkles,
+  Plus,
+  Trash2,
+  RotateCcw,
+  Wifi,
+  ShieldAlert,
+} from "lucide-react";
+import { useDialog } from "@/components/DialogProvider";
 
 interface WorkspacePayload {
+  adminRole: string;
   user: {
     id: string;
     email: string;
@@ -18,44 +38,34 @@ interface WorkspacePayload {
     wabaId: string | null;
     whatsappStatus: string;
     kycStatus: string;
+    trustLevel?: number;
   };
   vendor: {
     id: string;
     slug: string;
     businessName: string;
+    baseCity: string | null;
+    baseState: string | null;
+    whatsappPhone: string | null;
+    instagramHandle: string | null;
+    cacNumber: string | null;
+    tinNumber: string | null;
+    settlementBankName: string | null;
+    settlementAccountNum: string | null;
+    settlementAccountName: string | null;
+    monnifySubAccountCode: string | null;
     copilotMode: string;
     copilotIdleSeconds: number;
     reservationTtlMinutes: number;
     verificationStatus: string;
-    storePaused?: boolean;
-    conservatorshipActive?: boolean;
-    conservatorshipReason?: string | null;
-    shippingZones?: Array<{
-      id: string;
-      name: string;
-      feeNaira: number;
-      estimatedDays: string | null;
-      isActive: boolean;
-    }>;
-    discounts?: Array<{
-      id: string;
-      code: string;
-      type: string;
-      value: number;
-      usedCount: number;
-      isActive: boolean;
-    }>;
-    teamMembers?: Array<{
-      id: string;
-      name: string;
-      email: string;
-      role: string;
-      status: string;
-    }>;
+    storePaused: boolean;
+    conservatorshipActive: boolean;
+    conservatorshipReason: string | null;
     products: Array<{
       id: string;
       skuCode: string;
       name: string;
+      category: string | null;
       priceNaira: number;
       stockTotal: number;
       stockReserved: number;
@@ -66,23 +76,134 @@ interface WorkspacePayload {
       id: string;
       shortCode: string;
       status: string;
+      escrowStatus: string;
       channel: string;
       totalNaira: number;
+      deliveryAddress: string | null;
+      courierProvider: string | null;
+      waybillNumber: string | null;
+      riderName: string | null;
+      riderPhone: string | null;
       customer: { name: string | null; whatsappPhone: string } | null;
+      createdAt: string;
     }>;
+    shippingZones: Array<{
+      id: string;
+      name: string;
+      feeNaira: number;
+      estimatedDays: string | null;
+      isActive: boolean;
+    }>;
+    discounts: Array<{
+      id: string;
+      code: string;
+      type: string;
+      value: number;
+      usedCount: number;
+      maxUses: number | null;
+      isActive: boolean;
+    }>;
+    paymentLinks: Array<{
+      id: string;
+      slug: string;
+      description: string | null;
+      customerName: string | null;
+      amountNaira: number;
+      checkoutUrl: string;
+      isActive: boolean;
+      timesUsed: number;
+    }>;
+    chatSessions: Array<{
+      id: string;
+      buyerWhatsappPhone: string;
+      buyerName: string | null;
+      conversationState: string;
+      copilotPaused: boolean;
+      assistanceInquiry: string | null;
+      assistanceRequestedAt: string | null;
+      updatedAt: string;
+    }>;
+    customers: Array<{
+      id: string;
+      name: string | null;
+      whatsappPhone: string;
+      defaultAddress: string | null;
+      totalOrdersCount: number;
+      lifetimeSpendNaira: number;
+    }>;
+    teamMembers: Array<{
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      status: string;
+    }>;
+    marketBoost: {
+      id: string;
+      isPublished: boolean;
+      category: string;
+      description: string | null;
+      moq: string;
+      startingPriceNaira: number;
+      allowInterstate: boolean;
+      subscriptionPlan: string;
+    } | null;
   } | null;
 }
 
+type TabKey = "PROFILE" | "PRODUCTS" | "ORDERS" | "WHATSAPP" | "COMMERCE" | "GROWTH";
+
 export default function ImpersonatedWorkspacePage() {
   const router = useRouter();
+  const dialog = useDialog();
+  const [tab, setTab] = useState<TabKey>("PROFILE");
   const [data, setData] = useState<WorkspacePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // Store Profile state
+  const [profile, setProfile] = useState({
+    businessName: "",
+    baseCity: "",
+    baseState: "",
+    instagramHandle: "",
+    cacNumber: "",
+    tinNumber: "",
+    reservationTtlMinutes: 15,
+  });
+
+  // Bot settings
   const [waPhoneId, setWaPhoneId] = useState("");
   const [wabaId, setWabaId] = useState("");
   const [copilotMode, setCopilotMode] = useState("FULL_AUTO");
   const [copilotIdle, setCopilotIdle] = useState(60);
+
+  // New Product form
+  const [newProd, setNewProd] = useState({
+    name: "",
+    skuCode: "",
+    priceNaira: "",
+    stockTotal: "10",
+    category: "",
+    primaryImageUrl: "",
+  });
+
+  // New Zone / Discount / Link / Team forms
+  const [newZone, setNewZone] = useState({ name: "", feeNaira: "", estimatedDays: "1-2 days" });
+  const [newDisc, setNewDisc] = useState({ code: "", type: "PERCENTAGE", value: "" });
+  const [newLink, setNewLink] = useState({ description: "", amountNaira: "", customerName: "" });
+  const [newMember, setNewMember] = useState({ name: "", email: "", role: "Store Attendant" });
+
+  // Market Boost form
+  const [mb, setMb] = useState({
+    isPublished: false,
+    category: "Fashion & Footwear",
+    description: "",
+    moq: "1 unit",
+    startingPriceNaira: 3000,
+    allowInterstate: false,
+  });
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -94,8 +215,29 @@ export default function ImpersonatedWorkspacePage() {
         setEmptyMessage(null);
         setWaPhoneId(payload.user.whatsappPhoneId ?? "");
         setWabaId(payload.user.wabaId ?? "");
-        setCopilotMode(payload.vendor?.copilotMode ?? "FULL_AUTO");
-        setCopilotIdle(payload.vendor?.copilotIdleSeconds ?? 60);
+        if (payload.vendor) {
+          setCopilotMode(payload.vendor.copilotMode ?? "FULL_AUTO");
+          setCopilotIdle(payload.vendor.copilotIdleSeconds ?? 60);
+          setProfile({
+            businessName: payload.vendor.businessName,
+            baseCity: payload.vendor.baseCity ?? "",
+            baseState: payload.vendor.baseState ?? "",
+            instagramHandle: payload.vendor.instagramHandle ?? "",
+            cacNumber: payload.vendor.cacNumber ?? "",
+            tinNumber: payload.vendor.tinNumber ?? "",
+            reservationTtlMinutes: payload.vendor.reservationTtlMinutes ?? 15,
+          });
+          if (payload.vendor.marketBoost) {
+            setMb({
+              isPublished: payload.vendor.marketBoost.isPublished,
+              category: payload.vendor.marketBoost.category,
+              description: payload.vendor.marketBoost.description ?? "",
+              moq: payload.vendor.marketBoost.moq,
+              startingPriceNaira: payload.vendor.marketBoost.startingPriceNaira,
+              allowInterstate: payload.vendor.marketBoost.allowInterstate,
+            });
+          }
+        }
       } else {
         const err = await res.json().catch(() => ({}));
         setData(null);
@@ -112,401 +254,716 @@ export default function ImpersonatedWorkspacePage() {
     loadWorkspace();
   }, [loadWorkspace]);
 
+  async function patchWorkspace(body: Record<string, unknown>, fallbackMsg?: string) {
+    setNotice(null);
+    const res = await fetch("/api/admin/impersonated-workspace", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setNotice({ type: "err", text: json.error || "Operation failed" });
+      return false;
+    }
+    setNotice({ type: "ok", text: json.message || fallbackMsg || "Saved and logged to Audit Trail." });
+    await loadWorkspace();
+    return true;
+  }
+
   async function exitImpersonation() {
     await fetch("/api/admin/impersonate", { method: "DELETE" });
     router.push("/admin/users");
     router.refresh();
   }
 
-  async function saveWebhookSettings() {
+  async function pingWhatsapp() {
     if (!data) return;
-    const res = await fetch("/api/admin/impersonated-workspace", {
-      method: "PATCH",
+    setNotice(null);
+    const res = await fetch(`/api/admin/users/${data.user.id}/action`, {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "UPDATE_WEBHOOK_SETTINGS",
-        vendorId: data.vendor?.id,
-        whatsappPhoneId: waPhoneId,
-        wabaId,
-        copilotMode,
-        copilotIdleSeconds: copilotIdle,
-      }),
+      body: JSON.stringify({ action: "TEST_WHATSAPP" }),
     });
-    if (res.ok) {
-      setNotice("Webhook & Co-Pilot settings updated and logged to AdminAuditLog.");
-      loadWorkspace();
-    }
-  }
-
-  async function updateProduct(
-    productId: string,
-    priceNaira: number,
-    stockTotal: number,
-    primaryImageUrl: string
-  ) {
-    const res = await fetch("/api/admin/impersonated-workspace", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "UPDATE_PRODUCT",
-        productId,
-        priceNaira,
-        stockTotal,
-        primaryImageUrl,
-      }),
+    const json = await res.json().catch(() => ({}));
+    setNotice({
+      type: res.ok && json.pingStatus === "CONNECTED" ? "ok" : "err",
+      text: json.detail || json.error || `WhatsApp status: ${json.pingStatus}`,
     });
-    if (res.ok) {
-      setNotice("Product updated on behalf of user (logged to AdminAuditLog).");
-      loadWorkspace();
-    }
-  }
-
-  async function updateOrderState(orderId: string, status: string) {
-    const res = await fetch("/api/admin/impersonated-workspace", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "UPDATE_ORDER_STATUS",
-        orderId,
-        status,
-      }),
-    });
-    if (res.ok) {
-      setNotice(`Order state updated to ${status} (logged to AdminAuditLog).`);
-      loadWorkspace();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      setNotice(err.error || "Failed to update order status");
-    }
-  }
-
-  async function toggleStorePause(paused: boolean) {
-    const res = await fetch("/api/admin/impersonated-workspace", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "TOGGLE_STORE_PAUSE", paused }),
-    });
-    if (res.ok) {
-      setNotice(paused ? "Storefront paused immediately." : "Storefront resumed.");
-      loadWorkspace();
-    }
+    await loadWorkspace();
   }
 
   async function toggleConservatorship(enable: boolean) {
     if (!data) return;
-    const reason = enable
-      ? window.prompt("Reason for activating Emergency Conservatorship (locks out owner):")
-      : "Lifting conservatorship";
-    if (enable && (!reason || reason.trim().length < 4)) return;
+    let reason = "Lifting conservatorship";
+    if (enable) {
+      const r = await dialog.prompt({
+        title: "Activate Emergency Conservatorship",
+        description:
+          "This immediately locks out the business owner, revokes their sessions, and gives Super Admin exclusive control.",
+        inputLabel: "Audit Reason",
+        placeholder: "e.g., Unresponsive vendor with active paid orders",
+        inputType: "textarea",
+        required: true,
+        minLength: 4,
+        confirmLabel: "Activate Conservatorship",
+        tone: "danger",
+      });
+      if (!r) return;
+      reason = r;
+    } else {
+      const ok = await dialog.confirm({
+        title: "Lift Business Conservatorship?",
+        description: "This will restore normal login access to the business owner.",
+        confirmLabel: "Lift Conservatorship",
+        tone: "warning",
+      });
+      if (!ok) return;
+    }
     const res = await fetch(`/api/admin/users/${data.user.id}/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "TOGGLE_CONSERVATORSHIP", enable, reason }),
     });
     const json = await res.json().catch(() => ({}));
-    setNotice(json.message || json.error || "Updated conservatorship");
-    if (res.ok) loadWorkspace();
+    setNotice({ type: res.ok ? "ok" : "err", text: json.message || json.error });
+    if (res.ok) await loadWorkspace();
   }
 
-  async function toggleZone(zoneId: string, isActive: boolean) {
-    await fetch("/api/admin/impersonated-workspace", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "TOGGLE_SHIPPING_ZONE", zoneId, isActive }),
+  async function editOrderLogistics(o: NonNullable<WorkspacePayload["vendor"]>["orders"][number]) {
+    const waybill = await dialog.prompt({
+      title: `Update Waybill for ${o.shortCode}`,
+      description: "Enter waybill / tracking number (or leave blank).",
+      inputLabel: "Waybill Number",
+      defaultValue: o.waybillNumber ?? "",
+      confirmLabel: "Next: Rider Name",
     });
-    loadWorkspace();
-  }
+    if (waybill === null) return;
+    const riderName = await dialog.prompt({
+      title: `Assign Rider for ${o.shortCode}`,
+      inputLabel: "Rider Name",
+      defaultValue: o.riderName ?? "",
+      confirmLabel: "Next: Rider Phone",
+    });
+    if (riderName === null) return;
+    const riderPhone = await dialog.prompt({
+      title: `Rider Phone for ${o.shortCode}`,
+      inputLabel: "Rider Phone",
+      defaultValue: o.riderPhone ?? "",
+      confirmLabel: "Save Delivery Details",
+    });
+    if (riderPhone === null) return;
 
-  async function toggleDiscount(discountId: string, isActive: boolean) {
-    await fetch("/api/admin/impersonated-workspace", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "TOGGLE_DISCOUNT", discountId, isActive }),
+    await patchWorkspace({
+      action: "UPDATE_ORDER_LOGISTICS",
+      orderId: o.id,
+      waybillNumber: waybill,
+      riderName,
+      riderPhone,
     });
-    loadWorkspace();
-  }
-
-  async function removeTeamMember(memberId: string) {
-    if (!window.confirm("Remove this team member from the store?")) return;
-    await fetch("/api/admin/impersonated-workspace", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "REMOVE_TEAM_MEMBER", memberId }),
-    });
-    loadWorkspace();
   }
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
-        Loading impersonation support workspace...
+      <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-400">
+        Loading full merchant support workspace...
       </div>
     );
   }
 
   if (!data) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center space-y-4 max-w-lg mx-auto">
-        <div className="h-11 w-11 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mx-auto">
-          <UserCheck className="h-5 w-5" />
-        </div>
-        <div className="space-y-1">
-          <h2 className="text-base font-semibold text-slate-900">
-            No Active Impersonation Session
-          </h2>
-          <p className="text-xs text-slate-500">
-            {emptyMessage ?? "Select a merchant or dropshipper from the Users Directory to start a 30-minute audited support session."}
-          </p>
-        </div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center space-y-4">
+        <UserCheck className="h-10 w-10 text-slate-300 mx-auto" />
+        <p className="text-sm text-slate-600 max-w-md mx-auto">{emptyMessage}</p>
         <Link
           href="/admin/users"
-          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white transition"
+          className="inline-flex items-center rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-bold text-white"
         >
-          Open Users Directory
+          Go to User Directory
         </Link>
       </div>
     );
   }
 
+  const v = data.vendor;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      {/* Header */}
+      <div className="rounded-2xl border border-red-200 bg-gradient-to-r from-red-50 via-white to-white p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-amber-700">
-            Support Impersonation Mode
+          <div className="flex items-center gap-2">
+            <span className="rounded-full bg-red-600 text-white px-2.5 py-0.5 text-[10px] font-extrabold uppercase">
+              Live Client Workspace
+            </span>
+            {v?.storePaused && (
+              <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[10px] font-bold">
+                STORE PAUSED
+              </span>
+            )}
+            {v?.conservatorshipActive && (
+              <span className="rounded-full bg-rose-100 text-rose-800 px-2.5 py-0.5 text-[10px] font-bold">
+                CONSERVATORSHIP ACTIVE
+              </span>
+            )}
           </div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            {data.user.businessName || data.user.fullName}
+          <h1 className="text-xl font-extrabold text-slate-900 mt-1">
+            {v?.businessName || data.user.fullName}
           </h1>
-          <p className="text-sm text-slate-500">
-            {data.user.email} · {data.user.phone} · Role:{" "}
-            <span className="text-indigo-700 font-semibold">{data.user.role}</span>
+          <p className="text-xs text-slate-500">
+            {data.user.email} · {data.user.phone} · KYC: <strong>{data.user.kycStatus}</strong> ·
+            Trust Level <strong>{data.user.trustLevel ?? 0}</strong>
           </p>
         </div>
         <button
           onClick={exitImpersonation}
-          className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 px-4 py-2 text-xs font-semibold text-slate-950 shadow-xs cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white px-4 py-2 text-xs font-bold cursor-pointer"
         >
-          <LogOut className="h-3.5 w-3.5" />
-          Exit Impersonation
+          <LogOut className="h-3.5 w-3.5" /> Exit Impersonation
         </button>
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 flex items-center justify-between">
-          <span>{notice}</span>
-          <button onClick={() => setNotice(null)} className="underline cursor-pointer">
-            Dismiss
-          </button>
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs font-semibold ${
+            notice.type === "ok"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          {notice.text}
         </div>
       )}
 
-      {/* Webhook & Co-Pilot Support Editor */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Bot className="h-4 w-4 text-emerald-600" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Fix WhatsApp Cloud API &amp; Co-Pilot Configuration
-            </h2>
-          </div>
-          <button
-            onClick={saveWebhookSettings}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
-          >
-            <Save className="h-3.5 w-3.5" />
-            Save Webhook Config
-          </button>
+      {!v ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+          This user does not have a linked Vendor storefront record yet.
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-          <div>
-            <label className="block text-slate-500 mb-1">Meta Phone Number ID</label>
-            <input
-              type="text"
-              value={waPhoneId}
-              onChange={(e) => setWaPhoneId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900 font-mono"
-            />
-          </div>
-          <div>
-            <label className="block text-slate-500 mb-1">WABA ID</label>
-            <input
-              type="text"
-              value={wabaId}
-              onChange={(e) => setWabaId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900 font-mono"
-            />
-          </div>
-          <div>
-            <label className="block text-slate-500 mb-1">Co-Pilot Mode</label>
-            <select
-              value={copilotMode}
-              onChange={(e) => setCopilotMode(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900"
-            >
-              <option value="FULL_AUTO">FULL_AUTO</option>
-              <option value="COPILOT">COPILOT</option>
-              <option value="MANUAL">MANUAL</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-slate-500 mb-1">Idle Takeover (Seconds)</label>
-            <input
-              type="number"
-              value={copilotIdle}
-              onChange={(e) => setCopilotIdle(Number(e.target.value))}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-slate-900"
-            />
-          </div>
-        </div>
-      </div>
-
-      {data.vendor && (
+      ) : (
         <>
-          {/* Editable Catalog */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-            <div className="flex items-center gap-2 mb-4">
-              <Package className="h-4 w-4 text-sky-600" />
-              <h2 className="text-base font-semibold text-slate-900">
-                Fix Vendor Catalog (Stock, Price &amp; Image URL)
-              </h2>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th className="py-2.5">SKU &amp; Product</th>
-                    <th className="py-2.5">Price (₦)</th>
-                    <th className="py-2.5">Stock Total</th>
-                    <th className="py-2.5">Image URL</th>
-                    <th className="py-2.5 text-right">Save</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.vendor.products.map((p) => (
-                    <ProductEditRow key={p.id} product={p} onSave={updateProduct} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          {/* 6-Tab Navigation */}
+          <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs">
+            {[
+              { k: "PROFILE", label: "Store Profile & Control", icon: Store },
+              { k: "PRODUCTS", label: `Products (${v.products.length})`, icon: Package },
+              { k: "ORDERS", label: `Orders (${v.orders.length})`, icon: ShoppingBag },
+              { k: "WHATSAPP", label: `Bot & Chats (${v.chatSessions.length})`, icon: Bot },
+              { k: "COMMERCE", label: "Shipping, Promos & Links", icon: Truck },
+              { k: "GROWTH", label: "Market Boost, Team & Buyers", icon: Sparkles },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.k}
+                  onClick={() => setTab(item.k as TabKey)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                    tab === item.k
+                      ? "bg-slate-900 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Resolve Orders */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-            <div className="flex items-center gap-2 mb-4">
-              <ShoppingBag className="h-4 w-4 text-indigo-600" />
-              <h2 className="text-base font-semibold text-slate-900">
-                Resolve Vendor Orders
-              </h2>
+          {/* TAB 1: STORE PROFILE & EMERGENCY CONTROLS */}
+          {tab === "PROFILE" && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xs">
+                <div className="text-sm font-bold text-slate-900">
+                  Business Profile &amp; Storefront Identity
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                  <div>
+                    <label className="block text-slate-500 mb-1">Business Name</label>
+                    <input
+                      value={profile.businessName}
+                      onChange={(e) => setProfile({ ...profile, businessName: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Base City</label>
+                    <input
+                      value={profile.baseCity}
+                      onChange={(e) => setProfile({ ...profile, baseCity: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Base State</label>
+                    <input
+                      value={profile.baseState}
+                      onChange={(e) => setProfile({ ...profile, baseState: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Instagram Handle</label>
+                    <input
+                      value={profile.instagramHandle}
+                      onChange={(e) => setProfile({ ...profile, instagramHandle: e.target.value })}
+                      placeholder="@storename"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">CAC Number</label>
+                    <input
+                      value={profile.cacNumber}
+                      onChange={(e) => setProfile({ ...profile, cacNumber: e.target.value })}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Cart Stock Reservation (mins)</label>
+                    <input
+                      type="number"
+                      value={profile.reservationTtlMinutes}
+                      onChange={(e) =>
+                        setProfile({ ...profile, reservationTtlMinutes: Number(e.target.value) })
+                      }
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                  </div>
+                </div>
+                <button
+                  onClick={() =>
+                    patchWorkspace({ action: "UPDATE_STORE_PROFILE", ...profile })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-xs font-bold cursor-pointer"
+                >
+                  <Save className="h-3.5 w-3.5" /> Save Store Profile
+                </button>
+              </div>
+
+              {/* Settlement Bank Summary (Read-Only for Fiduciary Safety) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 text-xs space-y-2 shadow-xs">
+                <div className="font-bold text-slate-900">
+                  Settlement Bank &amp; Payout Account (Read-Only Guardrail)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-slate-600">
+                  <div>
+                    Bank: <strong>{v.settlementBankName ?? "Not linked"}</strong>
+                  </div>
+                  <div>
+                    Account: <strong className="font-mono">{v.settlementAccountNum ?? "—"}</strong>{" "}
+                    ({v.settlementAccountName ?? "—"})
+                  </div>
+                  <div>
+                    Monnify Sub-Account:{" "}
+                    <strong className="font-mono">{v.monnifySubAccountCode ?? "Pending"}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Emergency Store Pause & Conservatorship */}
+              <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <ShieldAlert className="h-4 w-4 text-rose-600" />
+                    Emergency Storefront Pause &amp; Conservatorship
+                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Pause new buyer orders or activate Conservatorship to lock out the owner while Caterlog Ops resolves open orders.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() =>
+                      patchWorkspace({
+                        action: "TOGGLE_STORE_PAUSE",
+                        paused: !v.storePaused,
+                      })
+                    }
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold text-white cursor-pointer ${
+                      v.storePaused
+                        ? "bg-emerald-600 hover:bg-emerald-700"
+                        : "bg-amber-600 hover:bg-amber-700"
+                    }`}
+                  >
+                    {v.storePaused ? "Resume Storefront" : "Pause Storefront"}
+                  </button>
+                  {data.adminRole === "SUPER_ADMIN" && (
+                    <button
+                      onClick={() => toggleConservatorship(!v.conservatorshipActive)}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-bold text-white cursor-pointer ${
+                        v.conservatorshipActive
+                          ? "bg-slate-900 hover:bg-slate-800"
+                          : "bg-rose-600 hover:bg-rose-700"
+                      }`}
+                    >
+                      {v.conservatorshipActive
+                        ? "Lift Conservatorship"
+                        : "Activate Conservatorship"}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="overflow-x-auto">
+          )}
+
+          {/* TAB 2: PRODUCTS & INVENTORY */}
+          {tab === "PRODUCTS" && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Plus className="h-4 w-4 text-emerald-600" /> Add Product on Behalf of Client
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                  <input
+                    value={newProd.name}
+                    onChange={(e) => setNewProd({ ...newProd, name: e.target.value })}
+                    placeholder="Product Name *"
+                    className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                  <input
+                    type="number"
+                    value={newProd.priceNaira}
+                    onChange={(e) => setNewProd({ ...newProd, priceNaira: e.target.value })}
+                    placeholder="Price (₦) *"
+                    className="rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                  <input
+                    type="number"
+                    value={newProd.stockTotal}
+                    onChange={(e) => setNewProd({ ...newProd, stockTotal: e.target.value })}
+                    placeholder="Stock Qty"
+                    className="rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                  <input
+                    value={newProd.primaryImageUrl}
+                    onChange={(e) => setNewProd({ ...newProd, primaryImageUrl: e.target.value })}
+                    placeholder="Image URL (optional)"
+                    className="rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                  <button
+                    onClick={async () => {
+                      const ok = await patchWorkspace({
+                        action: "CREATE_PRODUCT",
+                        ...newProd,
+                      });
+                      if (ok) {
+                        setNewProd({
+                          name: "",
+                          skuCode: "",
+                          priceNaira: "",
+                          stockTotal: "10",
+                          category: "",
+                          primaryImageUrl: "",
+                        });
+                      }
+                    }}
+                    className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 cursor-pointer"
+                  >
+                    + Add Product
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 pr-3">Product / SKU</th>
+                      <th className="py-2.5 pr-3">Price (₦)</th>
+                      <th className="py-2.5 pr-3">Stock</th>
+                      <th className="py-2.5 pr-3">Image URL</th>
+                      <th className="py-2.5 pr-3">Status</th>
+                      <th className="py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {v.products.map((p) => (
+                      <ProductEditRow
+                        key={p.id}
+                        product={p}
+                        onSave={(productId, priceNaira, stockTotal, primaryImageUrl, isActive) =>
+                          patchWorkspace({
+                            action: "UPDATE_PRODUCT",
+                            productId,
+                            priceNaira,
+                            stockTotal,
+                            primaryImageUrl,
+                            isActive,
+                          })
+                        }
+                        onDelete={async (productId, name) => {
+                          const ok = await dialog.confirm({
+                            title: `Remove ${name}?`,
+                            description:
+                              "If this product has past orders, it will be safely deactivated instead of hard-deleted.",
+                            confirmLabel: "Remove Product",
+                            tone: "danger",
+                          });
+                          if (ok) await patchWorkspace({ action: "DELETE_PRODUCT", productId });
+                        }}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: ORDERS & FULFILLMENT */}
+          {tab === "ORDERS" && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="text-slate-500 border-b border-slate-200">
+                <thead className="text-[10px] uppercase text-slate-500 border-b border-slate-200">
                   <tr>
-                    <th className="py-2.5">Order Ref</th>
-                    <th className="py-2.5">Customer</th>
-                    <th className="py-2.5">Amount</th>
-                    <th className="py-2.5">Current State</th>
-                    <th className="py-2.5 text-right">Quick Override</th>
+                    <th className="py-2.5">Order</th>
+                    <th className="py-2.5">Buyer</th>
+                    <th className="py-2.5">Total</th>
+                    <th className="py-2.5">Rider / Waybill</th>
+                    <th className="py-2.5">Status</th>
+                    <th className="py-2.5 text-right">Support Controls</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.vendor.orders.map((o) => (
+                  {v.orders.map((o) => (
                     <tr key={o.id}>
-                      <td className="py-3 font-mono font-semibold text-slate-900">
-                        {o.shortCode}
-                      </td>
-                      <td className="py-3 text-slate-600">
-                        {o.customer?.name ?? "Guest"} ({o.customer?.whatsappPhone ?? "—"})
-                      </td>
-                      <td className="py-3 font-semibold text-slate-900">
-                        ₦{o.totalNaira.toLocaleString()}
+                      <td className="py-3 font-mono font-bold text-slate-900">
+                        <Link href={`/admin/orders/${o.id}`} className="hover:text-indigo-600">
+                          {o.shortCode}
+                        </Link>
                       </td>
                       <td className="py-3">
-                        <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                        <div className="font-semibold text-slate-800">
+                          {o.customer?.name ?? "Buyer"}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {o.customer?.whatsappPhone ?? "—"}
+                        </div>
+                      </td>
+                      <td className="py-3 font-bold tabular-nums">
+                        ₦{o.totalNaira.toLocaleString()}
+                      </td>
+                      <td className="py-3 text-[11px] text-slate-600">
+                        <div>WB: {o.waybillNumber ?? "Unassigned"}</div>
+                        <div>
+                          Rider: {o.riderName ?? "—"} {o.riderPhone ? `(${o.riderPhone})` : ""}
+                        </div>
+                      </td>
+                      <td className="py-3">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
                           {o.status}
                         </span>
                       </td>
-                      <td className="py-3 text-right">
-                        <select
-                          value={o.status}
-                          onChange={(e) => updateOrderState(o.id, e.target.value)}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-800"
+                      <td className="py-3 text-right space-x-2">
+                        <button
+                          onClick={() => editOrderLogistics(o)}
+                          className="rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 text-[11px] font-bold cursor-pointer"
                         >
-                          <option value="PENDING_PAYMENT">PENDING_PAYMENT</option>
-                          <option value="PAID">PAID</option>
-                          <option value="PROCESSING">PROCESSING</option>
-                          <option value="FULFILLED">FULFILLED</option>
-                          <option value="DELIVERED">DELIVERED</option>
-                          <option value="RETURN_TO_ORIGIN">RETURN_TO_ORIGIN</option>
-                          <option value="CANCELLED">CANCELLED</option>
-                        </select>
+                          Edit Rider/WB
+                        </button>
+                        {data.adminRole === "SUPER_ADMIN" && (
+                          <select
+                            value={o.status}
+                            onChange={(e) =>
+                              patchWorkspace({
+                                action: "UPDATE_ORDER_STATUS",
+                                orderId: o.id,
+                                status: e.target.value,
+                              })
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                          >
+                            <option value="PENDING_PAYMENT">PENDING_PAYMENT</option>
+                            <option value="PAID">PAID</option>
+                            <option value="PROCESSING">PROCESSING</option>
+                            <option value="FULFILLED">FULFILLED</option>
+                            <option value="DELIVERED">DELIVERED</option>
+                            <option value="RETURN_TO_ORIGIN">RETURN_TO_ORIGIN</option>
+                            <option value="CANCELLED">CANCELLED</option>
+                          </select>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </div>
+          )}
 
-          {/* Full Business Control: Conservatorship, Store Pause, Zones, Discounts & Team */}
-          <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-bold text-slate-900">
-                  Full Business Control &amp; Emergency Conservatorship
+          {/* TAB 4: WHATSAPP BOT & LIVE BUYER CHAT SESSIONS */}
+          {tab === "WHATSAPP" && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-bold text-slate-900">
+                    WhatsApp Cloud API &amp; Co-Pilot Configuration
+                  </div>
+                  <button
+                    onClick={pingWhatsapp}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                  >
+                    <Wifi className="h-3.5 w-3.5" /> Live Meta Test Ping
+                  </button>
                 </div>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Pause the storefront or activate Conservatorship to lock out the owner while Caterlog Ops fulfills or refunds open orders.
-                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <label className="block text-slate-500 mb-1">Phone Number ID</label>
+                    <input
+                      value={waPhoneId}
+                      onChange={(e) => setWaPhoneId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">WABA ID</label>
+                    <input
+                      value={wabaId}
+                      onChange={(e) => setWabaId(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Co-Pilot Mode</label>
+                    <select
+                      value={copilotMode}
+                      onChange={(e) => setCopilotMode(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 font-semibold"
+                    >
+                      <option value="FULL_AUTO">FULL_AUTO</option>
+                      <option value="COPILOT">COPILOT</option>
+                      <option value="MANUAL">MANUAL</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-500 mb-1">Idle Auto-Reply (sec)</label>
+                    <input
+                      type="number"
+                      value={copilotIdle}
+                      onChange={(e) => setCopilotIdle(Number(e.target.value))}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                  </div>
+                </div>
+                <button
+                  onClick={() =>
+                    patchWorkspace({
+                      action: "UPDATE_WEBHOOK_SETTINGS",
+                      whatsappPhoneId: waPhoneId,
+                      wabaId,
+                      copilotMode,
+                      copilotIdleSeconds: copilotIdle,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 text-xs font-bold cursor-pointer"
+                >
+                  <Save className="h-3.5 w-3.5" /> Save Bot Settings
+                </button>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => toggleStorePause(!data.vendor?.storePaused)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer ${
-                    data.vendor.storePaused
-                      ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                      : "bg-amber-600 text-white hover:bg-amber-700"
-                  }`}
-                >
-                  {data.vendor.storePaused ? "Resume Storefront" : "Pause Storefront"}
-                </button>
-                <button
-                  onClick={() => toggleConservatorship(!data.vendor?.conservatorshipActive)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer ${
-                    data.vendor.conservatorshipActive
-                      ? "bg-slate-900 text-white hover:bg-slate-800"
-                      : "bg-rose-600 text-white hover:bg-rose-700"
-                  }`}
-                >
-                  {data.vendor.conservatorshipActive
-                    ? "Lift Conservatorship"
-                    : "Activate Conservatorship (Lock Owner)"}
-                </button>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+                <div className="text-sm font-bold text-slate-900">
+                  Active Buyer Chat Sessions — Unstick Bot Conversations ({v.chatSessions.length})
+                </div>
+                {v.chatSessions.length === 0 ? (
+                  <p className="text-xs text-slate-400">No recent WhatsApp chat sessions.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100 text-xs">
+                    {v.chatSessions.map((cs) => (
+                      <div
+                        key={cs.id}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="font-bold text-slate-900">
+                            {cs.buyerName || cs.buyerWhatsappPhone}{" "}
+                            <span className="font-mono text-[11px] font-normal text-slate-500">
+                              ({cs.buyerWhatsappPhone})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            State: <strong className="font-mono">{cs.conversationState}</strong> ·
+                            Co-Pilot: <strong>{cs.copilotPaused ? "PAUSED" : "ACTIVE"}</strong>
+                            {cs.assistanceInquiry && (
+                              <span className="ml-2 text-rose-600 font-semibold">
+                                Needs help: &ldquo;{cs.assistanceInquiry}&rdquo;
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() =>
+                            patchWorkspace({
+                              action: "RESET_CHAT_SESSION",
+                              chatSessionId: cs.id,
+                              copilotPaused: false,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" /> Reset to IDLE &amp; Resume Bot
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
-          </div>
+          )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Shipping Zones */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-              <div className="text-sm font-bold text-slate-900">
-                Shipping Zones ({data.vendor.shippingZones?.length ?? 0})
-              </div>
-              {(data.vendor.shippingZones ?? []).length === 0 ? (
-                <p className="text-xs text-slate-400">No shipping zones configured.</p>
-              ) : (
-                <div className="divide-y divide-slate-100 text-xs">
-                  {(data.vendor.shippingZones ?? []).map((z) => (
-                    <div key={z.id} className="py-2 flex items-center justify-between gap-2">
+          {/* TAB 5: SHIPPING ZONES, DISCOUNTS & PAYMENT LINKS */}
+          {tab === "COMMERCE" && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Shipping Zones */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Truck className="h-4 w-4 text-violet-600" /> Shipping Zones
+                </div>
+                <div className="space-y-2 text-xs">
+                  <input
+                    value={newZone.name}
+                    onChange={(e) => setNewZone({ ...newZone, name: e.target.value })}
+                    placeholder="Zone (e.g. Lagos Island)"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      value={newZone.feeNaira}
+                      onChange={(e) => setNewZone({ ...newZone, feeNaira: e.target.value })}
+                      placeholder="Fee (₦)"
+                      className="w-1/2 rounded-xl border border-slate-200 px-3 py-1.5"
+                    />
+                    <button
+                      onClick={async () => {
+                        const ok = await patchWorkspace({
+                          action: "CREATE_SHIPPING_ZONE",
+                          ...newZone,
+                        });
+                        if (ok) setNewZone({ name: "", feeNaira: "", estimatedDays: "1-2 days" });
+                      }}
+                      className="w-1/2 rounded-xl bg-slate-900 text-white font-bold py-1.5 cursor-pointer"
+                    >
+                      + Add Zone
+                    </button>
+                  </div>
+                </div>
+                <div className="divide-y divide-slate-100 text-xs pt-2">
+                  {v.shippingZones.map((z) => (
+                    <div key={z.id} className="py-2 flex items-center justify-between">
                       <div>
                         <div className="font-semibold text-slate-900">{z.name}</div>
                         <div className="text-[11px] text-slate-500">
-                          ₦{z.feeNaira.toLocaleString()} {z.estimatedDays ? `· ${z.estimatedDays}` : ""}
+                          ₦{z.feeNaira.toLocaleString()}
                         </div>
                       </div>
                       <button
-                        onClick={() => toggleZone(z.id, !z.isActive)}
+                        onClick={() =>
+                          patchWorkspace({
+                            action: "TOGGLE_SHIPPING_ZONE",
+                            zoneId: z.id,
+                            isActive: !z.isActive,
+                          })
+                        }
                         className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
                           z.isActive
                             ? "bg-emerald-100 text-emerald-800"
@@ -518,71 +975,290 @@ export default function ImpersonatedWorkspacePage() {
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-
-            {/* Discounts */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-              <div className="text-sm font-bold text-slate-900">
-                Promo Codes &amp; Discounts ({data.vendor.discounts?.length ?? 0})
               </div>
-              {(data.vendor.discounts ?? []).length === 0 ? (
-                <p className="text-xs text-slate-400">No discount codes created.</p>
-              ) : (
-                <div className="divide-y divide-slate-100 text-xs">
-                  {(data.vendor.discounts ?? []).map((d) => (
-                    <div key={d.id} className="py-2 flex items-center justify-between gap-2">
+
+              {/* Promo Codes */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Tag className="h-4 w-4 text-amber-600" /> Promo Codes
+                </div>
+                <div className="space-y-2 text-xs">
+                  <input
+                    value={newDisc.code}
+                    onChange={(e) => setNewDisc({ ...newDisc, code: e.target.value })}
+                    placeholder="Code (e.g. SAVE10)"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 uppercase font-mono"
+                  />
+                  <div className="flex gap-2">
+                    <select
+                      value={newDisc.type}
+                      onChange={(e) => setNewDisc({ ...newDisc, type: e.target.value })}
+                      className="rounded-xl border border-slate-200 px-2 py-1.5"
+                    >
+                      <option value="PERCENTAGE">%</option>
+                      <option value="FLAT_KOBO">₦ Flat</option>
+                    </select>
+                    <input
+                      type="number"
+                      value={newDisc.value}
+                      onChange={(e) => setNewDisc({ ...newDisc, value: e.target.value })}
+                      placeholder="Value"
+                      className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5"
+                    />
+                    <button
+                      onClick={async () => {
+                        const ok = await patchWorkspace({ action: "CREATE_DISCOUNT", ...newDisc });
+                        if (ok) setNewDisc({ code: "", type: "PERCENTAGE", value: "" });
+                      }}
+                      className="rounded-xl bg-slate-900 text-white font-bold px-3 py-1.5 cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </div>
+                <div className="divide-y divide-slate-100 text-xs pt-2">
+                  {v.discounts.map((d) => (
+                    <div key={d.id} className="py-2 flex items-center justify-between">
                       <div>
                         <div className="font-mono font-bold text-slate-900">{d.code}</div>
                         <div className="text-[11px] text-slate-500">
-                          {d.type} · Used {d.usedCount}×
+                          {d.type === "PERCENTAGE" ? `${d.value}%` : `₦${d.value}`} · Used{" "}
+                          {d.usedCount}×
                         </div>
                       </div>
                       <button
-                        onClick={() => toggleDiscount(d.id, !d.isActive)}
+                        onClick={() =>
+                          patchWorkspace({
+                            action: "TOGGLE_DISCOUNT",
+                            discountId: d.id,
+                            isActive: !d.isActive,
+                          })
+                        }
                         className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
                           d.isActive
                             ? "bg-emerald-100 text-emerald-800"
                             : "bg-slate-100 text-slate-500"
                         }`}
                       >
-                        {d.isActive ? "ACTIVE" : "DISABLED"}
+                        {d.isActive ? "ACTIVE" : "OFF"}
                       </button>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-
-            {/* Team Members */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
-              <div className="text-sm font-bold text-slate-900">
-                Store Team Members ({data.vendor.teamMembers?.length ?? 0})
               </div>
-              {(data.vendor.teamMembers ?? []).length === 0 ? (
-                <p className="text-xs text-slate-400">No store attendants invited.</p>
-              ) : (
-                <div className="divide-y divide-slate-100 text-xs">
-                  {(data.vendor.teamMembers ?? []).map((m) => (
-                    <div key={m.id} className="py-2 flex items-center justify-between gap-2">
+
+              {/* Payment Links */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Link2 className="h-4 w-4 text-sky-600" /> Quick Payment Links
+                </div>
+                <div className="space-y-2 text-xs">
+                  <input
+                    value={newLink.description}
+                    onChange={(e) => setNewLink({ ...newLink, description: e.target.value })}
+                    placeholder="Description (e.g. Custom Dress Deposit)"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      value={newLink.amountNaira}
+                      onChange={(e) => setNewLink({ ...newLink, amountNaira: e.target.value })}
+                      placeholder="Amount (₦)"
+                      className="w-1/2 rounded-xl border border-slate-200 px-3 py-1.5"
+                    />
+                    <button
+                      onClick={async () => {
+                        const ok = await patchWorkspace({
+                          action: "CREATE_PAYMENT_LINK",
+                          ...newLink,
+                        });
+                        if (ok) setNewLink({ description: "", amountNaira: "", customerName: "" });
+                      }}
+                      className="w-1/2 rounded-xl bg-sky-600 text-white font-bold py-1.5 cursor-pointer"
+                    >
+                      + Create Link
+                    </button>
+                  </div>
+                </div>
+                <div className="divide-y divide-slate-100 text-xs pt-2">
+                  {v.paymentLinks.map((l) => (
+                    <div key={l.id} className="py-2 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 truncate">{m.name}</div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {m.email} · {m.role}
+                        <div className="font-semibold text-slate-900 truncate">
+                          {l.description || l.slug}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          ₦{l.amountNaira.toLocaleString()} · {l.timesUsed} paid
                         </div>
                       </div>
                       <button
-                        onClick={() => removeTeamMember(m.id)}
-                        className="rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 px-2 py-1 text-[10px] font-bold cursor-pointer shrink-0"
+                        onClick={() =>
+                          patchWorkspace({
+                            action: "TOGGLE_PAYMENT_LINK",
+                            linkId: l.id,
+                            isActive: !l.isActive,
+                          })
+                        }
+                        className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                          l.isActive
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
                       >
-                        Remove
+                        {l.isActive ? "LIVE" : "OFF"}
                       </button>
                     </div>
                   ))}
                 </div>
-              )}
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* TAB 6: MARKET BOOST, TEAM MEMBERS & CUSTOMERS */}
+          {tab === "GROWTH" && (
+            <div className="space-y-6">
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-fuchsia-600" /> Market Boost Wholesale Profile
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                  <input
+                    value={mb.category}
+                    onChange={(e) => setMb({ ...mb, category: e.target.value })}
+                    placeholder="Category"
+                    className="rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                  <input
+                    value={mb.moq}
+                    onChange={(e) => setMb({ ...mb, moq: e.target.value })}
+                    placeholder="MOQ (e.g. 5 units)"
+                    className="rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                  <input
+                    type="number"
+                    value={mb.startingPriceNaira}
+                    onChange={(e) => setMb({ ...mb, startingPriceNaira: Number(e.target.value) })}
+                    placeholder="Starting Price (₦)"
+                    className="rounded-xl border border-slate-200 px-3 py-2"
+                  />
+                  <div className="flex items-center gap-4">
+                    <label className="flex items-center gap-1.5 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={mb.isPublished}
+                        onChange={(e) => setMb({ ...mb, isPublished: e.target.checked })}
+                      />
+                      Published
+                    </label>
+                    <label className="flex items-center gap-1.5 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={mb.allowInterstate}
+                        onChange={(e) => setMb({ ...mb, allowInterstate: e.target.checked })}
+                      />
+                      Interstate
+                    </label>
+                  </div>
+                </div>
+                <button
+                  onClick={() => patchWorkspace({ action: "UPSERT_MARKET_BOOST", ...mb })}
+                  className="rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white px-4 py-2 text-xs font-bold cursor-pointer"
+                >
+                  Save Market Boost Listing
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Team Members */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                  <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <Users className="h-4 w-4 text-indigo-600" /> Store Team Members
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <input
+                      value={newMember.name}
+                      onChange={(e) => setNewMember({ ...newMember, name: e.target.value })}
+                      placeholder="Attendant Name"
+                      className="rounded-xl border border-slate-200 px-3 py-1.5"
+                    />
+                    <input
+                      value={newMember.email}
+                      onChange={(e) => setNewMember({ ...newMember, email: e.target.value })}
+                      placeholder="Email"
+                      className="rounded-xl border border-slate-200 px-3 py-1.5"
+                    />
+                    <button
+                      onClick={async () => {
+                        const ok = await patchWorkspace({
+                          action: "ADD_TEAM_MEMBER",
+                          ...newMember,
+                        });
+                        if (ok) setNewMember({ name: "", email: "", role: "Store Attendant" });
+                      }}
+                      className="rounded-xl bg-slate-900 text-white font-bold py-1.5 cursor-pointer"
+                    >
+                      + Add Staff
+                    </button>
+                  </div>
+                  <div className="divide-y divide-slate-100 text-xs">
+                    {v.teamMembers.map((m) => (
+                      <div key={m.id} className="py-2 flex items-center justify-between">
+                        <div>
+                          <div className="font-semibold text-slate-900">{m.name}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {m.email} · {m.role}
+                          </div>
+                        </div>
+                        <button
+                          onClick={async () => {
+                            const ok = await dialog.confirm({
+                              title: `Remove ${m.name}?`,
+                              description: "This attendant will immediately lose store access.",
+                              confirmLabel: "Remove",
+                              tone: "danger",
+                            });
+                            if (ok)
+                              await patchWorkspace({
+                                action: "REMOVE_TEAM_MEMBER",
+                                memberId: m.id,
+                              });
+                          }}
+                          className="rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 px-2 py-1 text-[10px] font-bold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Top Customers */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                  <div className="text-sm font-bold text-slate-900">
+                    Top Store Customers ({v.customers.length})
+                  </div>
+                  <div className="divide-y divide-slate-100 text-xs max-h-64 overflow-y-auto">
+                    {v.customers.map((c) => (
+                      <div key={c.id} className="py-2 flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-semibold text-slate-900">
+                            {c.name || c.whatsappPhone}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {c.whatsappPhone} · {c.totalOrdersCount} orders
+                          </div>
+                        </div>
+                        <div className="font-bold text-emerald-700 tabular-nums">
+                          ₦{c.lifetimeSpendNaira.toLocaleString()}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>
@@ -592,33 +1268,35 @@ export default function ImpersonatedWorkspacePage() {
 function ProductEditRow({
   product,
   onSave,
+  onDelete,
 }: {
-  product: {
-    id: string;
-    skuCode: string;
-    name: string;
-    priceNaira: number;
-    stockTotal: number;
-    primaryImageUrl: string;
-  };
-  onSave: (id: string, price: number, stock: number, imageUrl: string) => void;
+  product: NonNullable<WorkspacePayload["vendor"]>["products"][number];
+  onSave: (
+    id: string,
+    price: number,
+    stock: number,
+    img: string,
+    isActive: boolean
+  ) => void;
+  onDelete: (id: string, name: string) => void;
 }) {
   const [price, setPrice] = useState(product.priceNaira);
   const [stock, setStock] = useState(product.stockTotal);
   const [img, setImg] = useState(product.primaryImageUrl);
+  const [active, setActive] = useState(product.isActive);
 
   return (
     <tr>
       <td className="py-2.5 pr-3">
         <div className="font-semibold text-slate-900">{product.name}</div>
-        <div className="font-mono text-[11px] text-slate-400">{product.skuCode}</div>
+        <div className="font-mono text-[10px] text-slate-400">{product.skuCode}</div>
       </td>
       <td className="py-2.5 pr-3">
         <input
           type="number"
           value={price}
           onChange={(e) => setPrice(Number(e.target.value))}
-          className="w-28 rounded-lg border border-slate-200 px-2.5 py-1 text-slate-900"
+          className="w-24 rounded-lg border border-slate-200 px-2 py-1"
         />
       </td>
       <td className="py-2.5 pr-3">
@@ -626,7 +1304,7 @@ function ProductEditRow({
           type="number"
           value={stock}
           onChange={(e) => setStock(Number(e.target.value))}
-          className="w-20 rounded-lg border border-slate-200 px-2.5 py-1 text-slate-900"
+          className="w-16 rounded-lg border border-slate-200 px-2 py-1"
         />
       </td>
       <td className="py-2.5 pr-3">
@@ -634,15 +1312,32 @@ function ProductEditRow({
           type="text"
           value={img}
           onChange={(e) => setImg(e.target.value)}
-          className="w-56 rounded-lg border border-slate-200 px-2.5 py-1 text-slate-700 font-mono text-[11px]"
+          className="w-44 rounded-lg border border-slate-200 px-2 py-1 font-mono text-[10px]"
         />
       </td>
-      <td className="py-2.5 text-right">
+      <td className="py-2.5 pr-3">
         <button
-          onClick={() => onSave(product.id, price, stock, img)}
-          className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
+          onClick={() => setActive((v) => !v)}
+          className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+            active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"
+          }`}
         >
-          Update
+          {active ? "ACTIVE" : "HIDDEN"}
+        </button>
+      </td>
+      <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
+        <button
+          onClick={() => onSave(product.id, price, stock, img, active)}
+          className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+        >
+          Save
+        </button>
+        <button
+          onClick={() => onDelete(product.id, product.name)}
+          className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 p-1 text-rose-600 cursor-pointer align-middle"
+          title="Remove Product"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
         </button>
       </td>
     </tr>

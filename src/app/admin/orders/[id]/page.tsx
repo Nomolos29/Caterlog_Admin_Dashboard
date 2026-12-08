@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   RefreshCw,
 } from "lucide-react";
+import { useDialog } from "@/components/DialogProvider";
 
 interface OrderDetailPayload {
   order: {
@@ -88,6 +89,7 @@ const ORDER_STATUSES = [
 
 export default function OrderDetailPage() {
   const params = useParams<{ id: string }>();
+  const dialog = useDialog();
   const [data, setData] = useState<OrderDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [overrideStatus, setOverrideStatus] = useState("");
@@ -110,11 +112,31 @@ export default function OrderDetailPage() {
   }, [load]);
 
   async function runEscrow(action: string) {
-    const reason = window.prompt(`Enter audit reason for ${action}:`);
-    if (!reason || reason.trim().length < 3) return;
+    const isDanger = action.includes("REFUND") || action === "ESCROW_FREEZE";
+    const reason = await dialog.prompt({
+      title: `Confirm ${action.replace(/_/g, " ")}`,
+      description: "Provide an audit reason that will be permanently logged to AdminAuditLog.",
+      inputLabel: "Audit Reason",
+      placeholder: "e.g., Buyer dispute verified / courier confirmed delivery",
+      inputType: "textarea",
+      required: true,
+      minLength: 3,
+      confirmLabel: "Continue",
+      tone: isDanger ? "danger" : "default",
+    });
+    if (!reason) return;
     let refundAmountNaira: number | undefined;
     if (action === "ESCROW_REFUND_PARTIAL") {
-      const amt = window.prompt("Enter partial refund amount in Naira (NGN):");
+      const amt = await dialog.prompt({
+        title: "Partial Refund Amount (NGN)",
+        description: "Enter the exact Naira amount to refund (e.g., product cost minus delivery fee).",
+        inputLabel: "Amount in Naira (₦)",
+        placeholder: "e.g., 15000",
+        inputType: "number",
+        required: true,
+        confirmLabel: "Issue Partial Refund",
+        tone: "danger",
+      });
       if (!amt) return;
       refundAmountNaira = Number(amt);
     }
@@ -138,7 +160,17 @@ export default function OrderDetailPage() {
   }
 
   async function runStatusOverride() {
-    const reason = window.prompt(`Audit reason for overriding order status to ${overrideStatus}:`);
+    const reason = await dialog.prompt({
+      title: `Override Order Status → ${overrideStatus}`,
+      description: "Manually reconcile this order status. This action is permanently audited.",
+      inputLabel: "Audit Reason",
+      placeholder: "e.g., Manual reconciliation after Monnify confirmation",
+      inputType: "textarea",
+      required: true,
+      minLength: 3,
+      confirmLabel: "Override Status",
+      tone: "warning",
+    });
     if (!reason) return;
     setBusy(true);
     setNotice(null);

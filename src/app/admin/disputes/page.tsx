@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { MessageSquareWarning, Plus, RefreshCw, Clock } from "lucide-react";
+import { useDialog } from "@/components/DialogProvider";
 
 interface DisputeItem {
   id: string;
@@ -21,6 +22,7 @@ interface DisputeItem {
 }
 
 export default function DisputesPage() {
+  const dialog = useDialog();
   const [disputes, setDisputes] = useState<DisputeItem[]>([]);
   const [summary, setSummary] = useState({ open: 0, escalated: 0, resolved: 0 });
   const [loading, setLoading] = useState(true);
@@ -70,7 +72,15 @@ export default function DisputesPage() {
   }
 
   async function updateStatus(disputeId: string, status: string) {
-    const notes = window.prompt(`Resolution / status update note for ${status}:`);
+    const notes = await dialog.prompt({
+      title: `Update Dispute Status → ${status.replace(/_/g, " ")}`,
+      description: "Add resolution or progress notes for this dispute case.",
+      inputLabel: "Resolution / Status Notes",
+      placeholder: "e.g., Buyer refunded / Courier verified delivery",
+      inputType: "textarea",
+      confirmLabel: "Save Status",
+      tone: status === "ESCALATED" ? "warning" : "default",
+    });
     if (notes === null) return;
     await fetch("/api/admin/disputes", {
       method: "PATCH",
