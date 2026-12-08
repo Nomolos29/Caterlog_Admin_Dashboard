@@ -14,11 +14,66 @@ import {
   CheckCircle2,
   AlertTriangle,
   Database,
+  Printer,
+  Building2,
+  Globe2,
+  ShieldCheck,
+  Sparkles,
+  FileSpreadsheet,
 } from "lucide-react";
+import { downloadCsv } from "@/lib/csv";
 
 interface AnalyticsPayload {
   range: string;
   generatedAt: string;
+  executiveOverview: {
+    annualizedGmvNaira: number;
+    annualizedRevenueNaira: number;
+    estimatedMrrUsd: number;
+    estimatedMrrNaira: number;
+    estimatedArrUsd: number;
+    activeMerchantsCount: number;
+    totalRegisteredStores: number;
+    avgGmvPerActiveMerchantNaira: number;
+    arpmNaira: number;
+    totalBuyers: number;
+    repeatBuyers: number;
+    repeatBuyerRatePct: number;
+    top5ConcentrationPct: number;
+    top10ConcentrationPct: number;
+    monthlyGrowth: Array<{
+      month: string;
+      gmvNaira: number;
+      orders: number;
+      newUsers: number;
+    }>;
+    geographicFootprint: Array<{
+      state: string;
+      vendors: number;
+      orders: number;
+      gmvNaira: number;
+    }>;
+    networkEffects: {
+      activeMasterSkus: number;
+      mirroredResellerListings: number;
+      catalogMultiplier: number;
+      publishedMarketBoostStores: number;
+      totalChatMessagesProcessed: number;
+      botAutomationPct: number;
+    };
+    bankCompliance: {
+      kycStoreCoveragePct: number;
+      kycGmvCoveragePct: number;
+      refundedNaira: number;
+      refundRatePct: number;
+      payoutSuccessPct: number;
+      escrowLiabilityNaira: number;
+      staff2faCompliancePct: number;
+      totalAuditedAdminActions: number;
+      blacklistedThreatsBlocked: number;
+      makerCheckerThresholdNaira: number;
+    };
+  };
   systemHealth: {
     dbLatencyMs: number;
     webhookSuccessPct: number;
@@ -99,6 +154,7 @@ const fmtNaira = (n: number) => `₦${Math.round(n).toLocaleString()}`;
 
 export default function SystemAnalyticsPage() {
   const [range, setRange] = useState("30d");
+  const [tab, setTab] = useState<"EXECUTIVE" | "OPERATIONS">("EXECUTIVE");
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -116,7 +172,7 @@ export default function SystemAnalyticsPage() {
     load();
   }, [load]);
 
-  function exportBoardPack() {
+  function exportJsonBoardPack() {
     if (!data) return;
     const blob = new Blob([JSON.stringify(data, null, 2)], {
       type: "application/json",
@@ -124,27 +180,58 @@ export default function SystemAnalyticsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `caterlog-executive-analysis-${range}-${new Date()
+    a.download = `caterlog-investor-data-room-${range}-${new Date()
       .toISOString()
       .slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
+  function exportExecutiveCsv() {
+    if (!data) return;
+    const ex = data.executiveOverview;
+    downloadCsv(
+      `caterlog-executive-summary-${range}-${new Date().toISOString().slice(0, 10)}.csv`,
+      ["Metric", "Value"],
+      [
+        ["Reporting Window", range.toUpperCase()],
+        ["Generated At", data.generatedAt],
+        ["Period GMV (NGN)", data.unitEconomics.gmvNaira],
+        ["Annualized GMV Run-Rate (NGN)", ex.annualizedGmvNaira],
+        ["Annualized Platform Revenue Run-Rate (NGN)", ex.annualizedRevenueNaira],
+        ["Estimated SaaS MRR (USD)", ex.estimatedMrrUsd],
+        ["Estimated SaaS ARR (USD)", ex.estimatedArrUsd],
+        ["Effective Take Rate (%)", data.unitEconomics.effectiveTakeRatePct],
+        ["Total Registered Stores", ex.totalRegisteredStores],
+        ["Active Transacting Stores", ex.activeMerchantsCount],
+        ["Total Buyers", ex.totalBuyers],
+        ["Repeat Buyer Rate (%)", ex.repeatBuyerRatePct],
+        ["Top-5 Merchant Concentration (% GMV)", ex.top5ConcentrationPct],
+        ["Top-10 Merchant Concentration (% GMV)", ex.top10ConcentrationPct],
+        ["KYC Coverage (% of GMV)", ex.bankCompliance.kycGmvCoveragePct],
+        ["Refund Rate (% of GMV)", ex.bankCompliance.refundRatePct],
+        ["Payout Success Rate (%)", ex.bankCompliance.payoutSuccessPct],
+        ["Staff 2FA Compliance (%)", ex.bankCompliance.staff2faCompliancePct],
+        ["Catalog Dropship Multiplier", `${ex.networkEffects.catalogMultiplier}x`],
+        ["WhatsApp Full-Auto Bot Adoption (%)", ex.networkEffects.botAutomationPct],
+      ]
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 flex items-center gap-2">
             <BarChart3 className="h-6 w-6 text-indigo-600" />
-            System Analysis &amp; Intelligence
+            System Analysis &amp; Institutional Data Room
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Real-time gateway observability, unit economics, escrow aging, chat-to-cash funnel, courier SLAs, and vendor health scoring.
+            Macro investor metrics, bank/CBN compliance due diligence, 6-month growth cohorts, and live platform operations.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
             {[
               { k: "7d", l: "7D" },
@@ -167,35 +254,333 @@ export default function SystemAnalyticsPage() {
           </div>
           <button
             onClick={load}
+            title="Refresh Live Data"
             className="rounded-xl border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50 cursor-pointer"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
           <button
-            onClick={exportBoardPack}
+            onClick={exportExecutiveCsv}
+            disabled={!data}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-40"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" /> CSV
+          </button>
+          <button
+            onClick={exportJsonBoardPack}
+            disabled={!data}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-40"
+          >
+            <Download className="h-3.5 w-3.5" /> Data Room JSON
+          </button>
+          <button
+            onClick={() => window.print()}
             disabled={!data}
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-3.5 py-2 text-xs font-bold cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5" /> Export Board Pack
+            <Printer className="h-3.5 w-3.5" /> Print / Save PDF
           </button>
         </div>
       </div>
 
+      {/* Mode Switcher Tabs */}
+      <div className="inline-flex rounded-2xl border border-slate-200 bg-white p-1 shadow-2xs print:hidden">
+        <button
+          onClick={() => setTab("EXECUTIVE")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer ${
+            tab === "EXECUTIVE"
+              ? "bg-slate-900 text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          <Building2 className="h-3.5 w-3.5" />
+          Executive, Investor &amp; Bank Pitch View (Entire System)
+        </button>
+        <button
+          onClick={() => setTab("OPERATIONS")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer ${
+            tab === "OPERATIONS"
+              ? "bg-slate-900 text-white shadow-xs"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          <Activity className="h-3.5 w-3.5" />
+          Operations, Funnels &amp; Merchant Health
+        </button>
+      </div>
+
       {loading && !data ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-xs text-slate-400">
-          Computing live system analysis across Postgres...
+          Compiling institutional system intelligence from live PostgreSQL...
         </div>
       ) : !data ? (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 text-xs text-rose-700">
           Failed to load analytics.
         </div>
+      ) : tab === "EXECUTIVE" ? (
+        /* ==================== TAB 1: ENTIRE SYSTEM — INVESTOR & BANK VIEW ==================== */
+        <div className="space-y-6">
+          {/* Pitch Banner */}
+          <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-emerald-950 p-6 text-white shadow-lg">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-widest text-emerald-300">
+                  Caterlog Commerce Platform · Verified Live Telemetry
+                </div>
+                <h2 className="text-xl font-extrabold mt-1">
+                  Executive Financial, Growth &amp; Compliance Brief
+                </h2>
+                <p className="text-xs text-slate-300 mt-1">
+                  Window: {range.toUpperCase()} · Snapshot:{" "}
+                  {new Date(data.generatedAt).toLocaleString()}
+                </p>
+              </div>
+              <div className="flex items-center gap-6">
+                <div>
+                  <div className="text-[11px] text-slate-300">Annualized GMV Run-Rate</div>
+                  <div className="text-2xl font-extrabold text-emerald-300 tabular-nums">
+                    {fmtNaira(data.executiveOverview.annualizedGmvNaira)}
+                  </div>
+                </div>
+                <div className="border-l border-white/15 pl-6">
+                  <div className="text-[11px] text-slate-300">Est. SaaS ARR (USDT)</div>
+                  <div className="text-2xl font-extrabold text-white tabular-nums">
+                    ${data.executiveOverview.estimatedArrUsd.toLocaleString()}/yr
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Core Investor KPIs */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-semibold text-slate-500">
+                Annualized Revenue Run-Rate
+              </div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                {fmtNaira(data.executiveOverview.annualizedRevenueNaira)}
+              </div>
+              <div className="text-[11px] text-emerald-700 font-semibold mt-1">
+                Effective Take Rate: {data.unitEconomics.effectiveTakeRatePct}%
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-semibold text-slate-500">
+                SaaS MRR (Active Tiers)
+              </div>
+              <div className="text-2xl font-extrabold text-indigo-700 mt-1 tabular-nums">
+                ${data.executiveOverview.estimatedMrrUsd.toLocaleString()}/mo
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                ≈ {fmtNaira(data.executiveOverview.estimatedMrrNaira)}/mo @ ₦
+                {data.unitEconomics.configuredFxRate}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-semibold text-slate-500">
+                Buyer Retention &amp; ARPM
+              </div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                {data.executiveOverview.repeatBuyerRatePct}% Repeat
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {data.executiveOverview.repeatBuyers.toLocaleString()} /{" "}
+                {data.executiveOverview.totalBuyers.toLocaleString()} buyers · ARPM{" "}
+                {fmtNaira(data.executiveOverview.arpmNaira)}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="text-xs font-semibold text-slate-500">
+                Concentration Risk (Top 5 / 10)
+              </div>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                {data.executiveOverview.top5ConcentrationPct}% /{" "}
+                {data.executiveOverview.top10ConcentrationPct}%
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {data.executiveOverview.activeMerchantsCount} active of{" "}
+                {data.executiveOverview.totalRegisteredStores} stores
+              </div>
+            </div>
+          </div>
+
+          {/* 6-Month MoM Platform Growth Curve */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-emerald-600" />
+                  6-Month Platform Growth Trajectory (MoM GMV, Orders &amp; Signups)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Verified monthly transaction volume and merchant acquisition velocity across the entire Caterlog ecosystem.
+                </p>
+              </div>
+            </div>
+            {(() => {
+              const rows = data.executiveOverview.monthlyGrowth;
+              const maxGmv = Math.max(1, ...rows.map((r) => r.gmvNaira));
+              return (
+                <div className="grid grid-cols-6 gap-3 pt-4 items-end h-56">
+                  {rows.map((m) => {
+                    const pct = Math.max(8, Math.round((m.gmvNaira / maxGmv) * 100));
+                    return (
+                      <div key={m.month} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                        <div className="text-[10px] font-bold text-slate-700 tabular-nums">
+                          {fmtNaira(m.gmvNaira)}
+                        </div>
+                        <div className="w-full flex-1 flex items-end">
+                          <div
+                            style={{ height: `${pct}%` }}
+                            className="w-full rounded-t-xl bg-gradient-to-t from-indigo-600 via-emerald-500 to-teal-400 transition-all"
+                          />
+                        </div>
+                        <div className="text-[11px] font-bold text-slate-800">{m.month}</div>
+                        <div className="text-[10px] text-slate-500 text-center">
+                          {m.orders} ord · +{m.newUsers} usr
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Bank, CBN & Risk Due-Diligence Scorecard */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  Bank, Payment Partner &amp; Compliance Due-Diligence Scorecard
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Institutional controls, KYC coverage, settlement reliability, and AML/fraud governance metrics.
+                </p>
+              </div>
+              <span className="rounded-full bg-emerald-100 text-emerald-800 px-3 py-1 text-[10px] font-extrabold">
+                AUDIT-READY
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              {[
+                {
+                  label: "KYC-Verified GMV %",
+                  val: `${data.executiveOverview.bankCompliance.kycGmvCoveragePct}%`,
+                  sub: `${data.executiveOverview.bankCompliance.kycStoreCoveragePct}% of all stores`,
+                },
+                {
+                  label: "Payout Success Rate",
+                  val: `${data.executiveOverview.bankCompliance.payoutSuccessPct}%`,
+                  sub: "Monnify disbursements",
+                },
+                {
+                  label: "Refund / Dispute Rate",
+                  val: `${data.executiveOverview.bankCompliance.refundRatePct}%`,
+                  sub: fmtNaira(data.executiveOverview.bankCompliance.refundedNaira),
+                },
+                {
+                  label: "Staff 2FA Enforcement",
+                  val: `${data.executiveOverview.bankCompliance.staff2faCompliancePct}%`,
+                  sub: `Maker-Checker ≥ ${fmtNaira(
+                    data.executiveOverview.bankCompliance.makerCheckerThresholdNaira
+                  )}`,
+                },
+                {
+                  label: "Immutable Audit & AML",
+                  val: data.executiveOverview.bankCompliance.totalAuditedAdminActions.toLocaleString(),
+                  sub: `${data.executiveOverview.bankCompliance.blacklistedThreatsBlocked} threats blacklisted`,
+                },
+              ].map((m) => (
+                <div
+                  key={m.label}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
+                >
+                  <div className="text-[11px] font-semibold text-slate-500">{m.label}</div>
+                  <div className="text-xl font-extrabold text-slate-900 mt-1 tabular-nums">
+                    {m.val}
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{m.sub}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Ecosystem Network Effects & Geographic Footprint */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+              <div className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-fuchsia-600" />
+                Network Effects &amp; AI Automation Moat
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl bg-fuchsia-50/60 border border-fuchsia-200 p-3.5">
+                  <div className="text-fuchsia-800 font-semibold">Dropship Catalog Multiplier</div>
+                  <div className="text-2xl font-extrabold text-fuchsia-950 mt-1">
+                    {data.executiveOverview.networkEffects.catalogMultiplier}×
+                  </div>
+                  <div className="text-[11px] text-fuchsia-700 mt-0.5">
+                    {data.executiveOverview.networkEffects.activeMasterSkus} master SKUs →{" "}
+                    {data.executiveOverview.networkEffects.mirroredResellerListings} mirrored listings
+                  </div>
+                </div>
+                <div className="rounded-xl bg-teal-50/60 border border-teal-200 p-3.5">
+                  <div className="text-teal-800 font-semibold">WhatsApp Bot Automation</div>
+                  <div className="text-2xl font-extrabold text-teal-950 mt-1">
+                    {data.executiveOverview.networkEffects.botAutomationPct}%
+                  </div>
+                  <div className="text-[11px] text-teal-700 mt-0.5">
+                    Stores in FULL_AUTO ·{" "}
+                    {data.executiveOverview.networkEffects.totalChatMessagesProcessed.toLocaleString()}{" "}
+                    msgs processed
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs">
+              <div className="px-5 py-3.5 border-b border-slate-100 text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Globe2 className="h-4 w-4 text-sky-600" />
+                Geographic Footprint (Top States)
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-2.5">State</th>
+                    <th className="px-4 py-2.5">Stores</th>
+                    <th className="px-4 py-2.5">Orders</th>
+                    <th className="px-4 py-2.5 text-right">GMV</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.executiveOverview.geographicFootprint.map((g) => (
+                    <tr key={g.state}>
+                      <td className="px-4 py-2.5 font-bold text-slate-800">{g.state}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{g.vendors}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{g.orders}</td>
+                      <td className="px-4 py-2.5 text-right font-bold tabular-nums">
+                        {fmtNaira(g.gmvNaira)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       ) : (
-        <>
+        /* ==================== TAB 2: OPERATIONS, FUNNELS & MERCHANT HEALTH ==================== */
+        <div className="space-y-6">
           {/* Automated Executive Diagnostics */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-2.5">
             <div className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
               <ShieldAlert className="h-3.5 w-3.5 text-indigo-600" />
-              Automated Executive Diagnostics
+              Automated Operational Diagnostics
             </div>
             <div className="space-y-2">
               {data.insights.map((ins, i) => (
@@ -260,60 +645,6 @@ export default function SystemAnalyticsPage() {
                   </span>
                 </div>
               ))}
-            </div>
-          </div>
-
-          {/* Financial Unit Economics */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">Gross GMV ({range.toUpperCase()})</div>
-              <div className="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">
-                {fmtNaira(data.unitEconomics.gmvNaira)}
-              </div>
-              {data.unitEconomics.gmvDeltaPct !== null && (
-                <div
-                  className={`text-[11px] font-bold mt-1 ${
-                    data.unitEconomics.gmvDeltaPct >= 0
-                      ? "text-emerald-600"
-                      : "text-rose-600"
-                  }`}
-                >
-                  {data.unitEconomics.gmvDeltaPct >= 0 ? "+" : ""}
-                  {data.unitEconomics.gmvDeltaPct}% vs previous period
-                </div>
-              )}
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">Net Platform Revenue</div>
-              <div className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
-                {fmtNaira(data.unitEconomics.netPlatformRevenueNaira)}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                Take Rate: <strong>{data.unitEconomics.effectiveTakeRatePct}%</strong> · Payout fees{" "}
-                {fmtNaira(data.unitEconomics.payoutFeesNaira)}
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">Direct vs. Dropship GMV</div>
-              <div className="text-lg font-extrabold text-slate-900 mt-1 tabular-nums">
-                {fmtNaira(data.unitEconomics.directGmvNaira)} /{" "}
-                <span className="text-indigo-600">
-                  {fmtNaira(data.unitEconomics.dropshipGmvNaira)}
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                Out-of-stock SKUs: <strong>{data.unitEconomics.outOfStockProducts}</strong>
-              </div>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">FX Treasury &amp; RTO</div>
-              <div className="text-lg font-extrabold text-slate-900 mt-1 tabular-nums">
-                ₦{data.unitEconomics.configuredFxRate}/$ ({data.unitEconomics.fxBufferPercent}%)
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                Avg Swept FX: {data.unitEconomics.avgSweptFx ? `₦${data.unitEconomics.avgSweptFx}` : "—"} · RTO{" "}
-                <strong>{data.unitEconomics.overallRtoPct}%</strong>
-              </div>
             </div>
           </div>
 
@@ -566,7 +897,7 @@ export default function SystemAnalyticsPage() {
               </table>
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

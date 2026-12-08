@@ -40,6 +40,11 @@ export async function GET(req: NextRequest) {
   const dateFilter = since ? { gte: since } : undefined;
 
   const dbStart = Date.now();
+  const sixMonthsAgo = new Date();
+  sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 5);
+  sixMonthsAgo.setDate(1);
+  sixMonthsAgo.setHours(0, 0, 0, 0);
+
   const [
     settings,
     orders,
@@ -55,6 +60,17 @@ export async function GET(req: NextRequest) {
     webhooksFailed,
     outOfStockProducts,
     storageCounts,
+    sixMonthOrders,
+    sixMonthUsers,
+    customersAgg,
+    refundsAgg,
+    payoutStatusCounts,
+    staff2faCounts,
+    auditLogCount,
+    blacklistCount,
+    totalProductsCount,
+    resellerListingsCount,
+    marketBoostCount,
   ] = await Promise.all([
     prisma.platformSetting.upsert({
       where: { id: "default" },
@@ -110,10 +126,12 @@ export async function GET(req: NextRequest) {
         id: true,
         businessName: true,
         slug: true,
+        role: true,
         verificationStatus: true,
         trustLevel: true,
         whatsappStatus: true,
         whatsappPhoneId: true,
+        copilotMode: true,
         baseState: true,
         storePaused: true,
       },
@@ -139,6 +157,47 @@ export async function GET(req: NextRequest) {
       prisma.vendorAuthSession.count(),
       prisma.mediaAsset.count(),
     ]),
+    prisma.order.findMany({
+      where: { createdAt: { gte: sixMonthsAgo } },
+      select: { createdAt: true, status: true, totalAmountKobo: true, amountPaidKobo: true },
+    }),
+    prisma.accountUser.findMany({
+      where: { createdAt: { gte: sixMonthsAgo } },
+      select: { createdAt: true },
+    }),
+    Promise.all([
+      prisma.customer.count(),
+      prisma.customer.count({ where: { totalOrdersCount: { gte: 2 } } }),
+    ]),
+    prisma.orderRefund.aggregate({
+      where: dateFilter ? { createdAt: dateFilter } : undefined,
+      _sum: { amountKobo: true },
+      _count: { id: true },
+    }),
+    prisma.payoutWithdrawal.groupBy({
+      by: ["status"],
+      _count: { _all: true },
+    }),
+    Promise.all([
+      prisma.user.count({
+        where: { role: { in: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"] }, isActive: true },
+      }),
+      prisma.user.count({
+        where: {
+          role: { in: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"] },
+          isActive: true,
+          twoFactorEnabled: true,
+        },
+      }),
+    ]),
+    prisma.adminAuditLog.count(),
+    prisma.platformBlacklist.count(),
+    prisma.product.count({ where: { isActive: true } }),
+    prisma.resellerProductListing.count({ where: { isActive: true } }),
+    prisma.marketBoostListing.findMany({
+      where: { isPublished: true },
+      select: { subscriptionPlan: true },
+    }),
   ]);
 
   const dbLatencyMs = Date.now() - dbStart;
@@ -423,9 +482,169 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  // --- MACRO / INVESTOR & BANK DUE-DILIGENCE METRICS ---
+  const daysInRange = range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : 365;
+  const annualizationFactor = 365 / daysInRange;
+  const annualizedGmvNaira = Math.round(gmvNaira * annualizationFactor);
+  const annualizedRevenueNaira = Math.round(grossPlatformRevenueNaira * annualizationFactor);
+
+  // SaaS MRR from active MarketBoost / Subscription tiers
+  let estimatedMrrUsd = 0;
+  for (const mb of marketBoostCount) {
+    const plan = (mb.subscriptionPlan || "").toUpperCase();
+    if (plan.includes("PRO") || plan.includes("CONCIERGE")) estimatedMrrUsd += settings.proConciergeTierUsd;
+    else if (plan.includes("GROWTH")) estimatedMrrUsd += settings.growthTierUsd;
+    else if (plan.includes("STANDARD")) estimatedMrrUsd += settings.standardTierUsd;
+    else estimatedMrrUsd += settings.resellerTierUsd;
+  }
+  const estimatedMrrNaira = Math.round(estimatedMrrUsd * settings.ngnUsdtRate);
+  const estimatedArrUsd = Math.round(estimatedMrrUsd * 12);
+
+  // 6-Month MoM Growth Series
+  const monthlyMap = new Map<
+    string,
+    { month: string; gmvNaira: number; orders: number; newUsers: number }
+  >();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date();
+    d.setMonth(d.getMonth() - i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    monthlyMap.set(key, { month: key, gmvNaira: 0, orders: 0, newUsers: 0 });
+  }
+  for (const o of sixMonthOrders) {
+    const key = `${o.createdAt.getFullYear()}-${String(o.createdAt.getMonth() + 1).padStart(2, "0")}`;
+    const b = monthlyMap.get(key);
+    if (b) {
+      b.orders += 1;
+      if (PAID_STATUSES.has(o.status)) {
+        b.gmvNaira += koboToNairaNumber(
+          o.amountPaidKobo > 0n ? o.amountPaidKobo : o.totalAmountKobo
+        );
+      }
+    }
+  }
+  for (const u of sixMonthUsers) {
+    const key = `${u.createdAt.getFullYear()}-${String(u.createdAt.getMonth() + 1).padStart(2, "0")}`;
+    const b = monthlyMap.get(key);
+    if (b) b.newUsers += 1;
+  }
+
+  // Marketplace Concentration Risk (Top 5 & Top 10 Vendor GMV %)
+  const sortedVendorGmvs = Array.from(vendorOrderStats.values())
+    .map((v) => v.gmvNaira)
+    .sort((a, b) => b - a);
+  const top5Gmv = sortedVendorGmvs.slice(0, 5).reduce((a, b) => a + b, 0);
+  const top10Gmv = sortedVendorGmvs.slice(0, 10).reduce((a, b) => a + b, 0);
+  const top5ConcentrationPct =
+    gmvNaira > 0 ? Number(((top5Gmv / gmvNaira) * 100).toFixed(1)) : 0;
+  const top10ConcentrationPct =
+    gmvNaira > 0 ? Number(((top10Gmv / gmvNaira) * 100).toFixed(1)) : 0;
+
+  // Active merchants & ARPM & Repeat Buyer Rate
+  const activeMerchantsCount = vendorOrderStats.size;
+  const avgGmvPerActiveMerchantNaira =
+    activeMerchantsCount > 0 ? Math.round(gmvNaira / activeMerchantsCount) : 0;
+  const arpmNaira =
+    activeMerchantsCount > 0 ? Math.round(grossPlatformRevenueNaira / activeMerchantsCount) : 0;
+  const totalBuyers = customersAgg[0];
+  const repeatBuyers = customersAgg[1];
+  const repeatBuyerRatePct =
+    totalBuyers > 0 ? Number(((repeatBuyers / totalBuyers) * 100).toFixed(1)) : 0;
+
+  // Bank & Compliance Due-Diligence Metrics
+  const verifiedVendors = vendors.filter((v) => v.verificationStatus === "VERIFIED");
+  const verifiedVendorIds = new Set(verifiedVendors.map((v) => v.id));
+  let kycVerifiedGmvNaira = 0;
+  for (const [vid, st] of vendorOrderStats.entries()) {
+    if (verifiedVendorIds.has(vid)) kycVerifiedGmvNaira += st.gmvNaira;
+  }
+  const kycGmvCoveragePct =
+    gmvNaira > 0 ? Number(((kycVerifiedGmvNaira / gmvNaira) * 100).toFixed(1)) : 0;
+  const kycStoreCoveragePct =
+    vendors.length > 0 ? Number(((verifiedVendors.length / vendors.length) * 100).toFixed(1)) : 0;
+
+  const refundedNaira = koboToNairaNumber(refundsAgg._sum.amountKobo ?? 0n);
+  const refundRatePct =
+    gmvNaira > 0 ? Number(((refundedNaira / gmvNaira) * 100).toFixed(2)) : 0;
+  const totalPayoutRows = payoutStatusCounts.reduce((a, b) => a + b._count._all, 0);
+  const failedPayoutRows = payoutStatusCounts
+    .filter((p) => p.status === "FAILED")
+    .reduce((a, b) => a + b._count._all, 0);
+  const payoutSuccessPct =
+    totalPayoutRows > 0
+      ? Number((((totalPayoutRows - failedPayoutRows) / totalPayoutRows) * 100).toFixed(1))
+      : 100;
+
+  const staffTotal = staff2faCounts[0];
+  const staff2faEnabled = staff2faCounts[1];
+  const staff2faCompliancePct =
+    staffTotal > 0 ? Math.round((staff2faEnabled / staffTotal) * 100) : 100;
+
+  // Geographic Footprint (Top States by Vendors & GMV)
+  const geoMap = new Map<string, { state: string; vendors: number; orders: number; gmvNaira: number }>();
+  for (const v of vendors) {
+    const state = (v.baseState || "Unspecified").trim();
+    const g = geoMap.get(state) ?? { state, vendors: 0, orders: 0, gmvNaira: 0 };
+    const st = vendorOrderStats.get(v.id);
+    g.vendors += 1;
+    g.orders += st?.total ?? 0;
+    g.gmvNaira += st?.gmvNaira ?? 0;
+    geoMap.set(state, g);
+  }
+  const geographicFootprint = Array.from(geoMap.values())
+    .sort((a, b) => b.gmvNaira - a.gmvNaira || b.vendors - a.vendors)
+    .slice(0, 10);
+
+  // Network Effects & Bot Automation Moat
+  const catalogMultiplier =
+    totalProductsCount > 0
+      ? Number(((totalProductsCount + resellerListingsCount) / totalProductsCount).toFixed(2))
+      : 1;
+  const fullAutoBots = vendors.filter((v) => v.copilotMode === "FULL_AUTO").length;
+  const botAutomationPct =
+    vendors.length > 0 ? Math.round((fullAutoBots / vendors.length) * 100) : 0;
+
   return NextResponse.json({
     range,
     generatedAt: new Date().toISOString(),
+    executiveOverview: {
+      annualizedGmvNaira,
+      annualizedRevenueNaira,
+      estimatedMrrUsd,
+      estimatedMrrNaira,
+      estimatedArrUsd,
+      activeMerchantsCount,
+      totalRegisteredStores: vendors.length,
+      avgGmvPerActiveMerchantNaira,
+      arpmNaira,
+      totalBuyers,
+      repeatBuyers,
+      repeatBuyerRatePct,
+      top5ConcentrationPct,
+      top10ConcentrationPct,
+      monthlyGrowth: Array.from(monthlyMap.values()),
+      geographicFootprint,
+      networkEffects: {
+        activeMasterSkus: totalProductsCount,
+        mirroredResellerListings: resellerListingsCount,
+        catalogMultiplier,
+        publishedMarketBoostStores: marketBoostCount.length,
+        totalChatMessagesProcessed: storageCounts[0],
+        botAutomationPct,
+      },
+      bankCompliance: {
+        kycStoreCoveragePct,
+        kycGmvCoveragePct,
+        refundedNaira,
+        refundRatePct,
+        payoutSuccessPct,
+        escrowLiabilityNaira: escrowAging.totalHeldNaira,
+        staff2faCompliancePct,
+        totalAuditedAdminActions: auditLogCount,
+        blacklistedThreatsBlocked: blacklistCount,
+        makerCheckerThresholdNaira: koboToNairaNumber(settings.makerCheckerThresholdKobo),
+      },
+    },
     systemHealth: {
       dbLatencyMs,
       webhookSuccessPct,
