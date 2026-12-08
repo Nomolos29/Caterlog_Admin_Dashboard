@@ -64,13 +64,65 @@ export async function GET(req: NextRequest) {
           Customer: { orderBy: { lifetimeSpendKobo: "desc" }, take: 30 },
           ChatSession: { orderBy: { updatedAt: "desc" }, take: 25 },
           MarketBoostListing: true,
+          ResellerCatalogMirror: { select: { mirroredProductSkus: true, supplierId: true } },
         },
       })
     : null;
 
+  const mirroredListings = vendor
+    ? await prisma.resellerProductListing.findMany({
+        where: {
+          OR: [
+            { resellerVendorId: vendor.id },
+            { resellerUserId: target.id },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 50,
+      })
+    : [];
+
+  // Collect all mirrored SKUs so we never allow editing supplier-owned inventory
+  const mirroredSkuSet = new Set<string>(mirroredListings.map((m) => m.skuCode));
+  if (vendor?.ResellerCatalogMirror) {
+    for (const mirror of vendor.ResellerCatalogMirror) {
+      if (Array.isArray(mirror.mirroredProductSkus)) {
+        for (const sku of mirror.mirroredProductSkus) {
+          if (typeof sku === "string") mirroredSkuSet.add(sku);
+        }
+      }
+    }
+  }
+
+  // Derive strict role & subscription-tier capabilities
+  const isResellerOnly = target.role === "DROPSHIPPER";
+  const isVendorOrHybrid = target.role === "VENDOR" || target.role === "HYBRID";
+  const planStr = (vendor?.MarketBoostListing?.subscriptionPlan ?? "").toUpperCase();
+  const hasMarketBoostTier =
+    isVendorOrHybrid &&
+    (planStr.includes("GROWTH") ||
+      planStr.includes("PRO") ||
+      planStr.includes("CONCIERGE") ||
+      Boolean(vendor?.MarketBoostListing));
+
+  const capabilities = {
+    role: target.role,
+    subscriptionPlan: vendor?.MarketBoostListing?.subscriptionPlan ?? (isResellerOnly ? "RESELLER_5" : "STANDARD_10"),
+    canManageMasterProducts: isVendorOrHybrid,
+    canEditMirroredStock: false, // NEVER allowed — supplier owns mirrored inventory
+    canEditMirroredMarkup: isResellerOnly || target.role === "HYBRID" || mirroredListings.length > 0,
+    canManageShippingZones: isVendorOrHybrid,
+    canManageMarketBoost: hasMarketBoostTier,
+    canManageTeam: isVendorOrHybrid,
+    canManagePaymentLinks: true,
+    canManageDiscounts: true,
+    canManageWhatsappBot: true,
+  };
+
   return NextResponse.json(
     serializeBigInt({
       adminRole: auth.session.role,
+      capabilities,
       user: {
         id: target.id,
         email: target.email,
@@ -123,6 +175,16 @@ export async function GET(req: NextRequest) {
               stockReserved: p.stockReserved,
               primaryImageUrl: p.primaryImageUrl,
               isActive: p.isActive,
+              isMirrored: isResellerOnly || mirroredSkuSet.has(p.skuCode),
+            })),
+            mirroredListings: mirroredListings.map((m) => ({
+              id: m.id,
+              skuCode: m.skuCode,
+              productName: m.productName,
+              vendorCostNaira: koboToNairaNumber(m.vendorCostKobo),
+              resellerPriceNaira: koboToNairaNumber(m.resellerPriceKobo),
+              markupNaira: koboToNairaNumber(m.markupKobo),
+              isActive: m.isActive,
             })),
             orders: vendor.Order.map((o) => ({
               id: o.id,
@@ -257,8 +319,14 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true, message: "Store profile updated." });
   }
 
-  // 2. PRODUCTS: CREATE / UPDATE / TOGGLE / DELETE
+  // 2. PRODUCTS: CREATE / UPDATE / TOGGLE / DELETE (Enforces Reseller & Mirrored Inventory Guards)
   if (action === "CREATE_PRODUCT") {
+    if (target.role === "DROPSHIPPER") {
+      return NextResponse.json(
+        { error: "Reseller/Dropshipper accounts cannot create master inventory products." },
+        { status: 403 }
+      );
+    }
     if (!target.vendorId) {
       return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
     }
@@ -311,41 +379,126 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "No linked vendor store for this user" }, { status: 404 });
     }
     const productId = String(body.productId ?? "");
-    const stockTotal = Number(body.stockTotal ?? 0);
-    const priceNaira = Number(body.priceNaira ?? 0);
-    const primaryImageUrl = String(body.primaryImageUrl ?? "");
-    const name = body.name ? String(body.name).trim() : undefined;
-    const isActive = typeof body.isActive === "boolean" ? body.isActive : undefined;
-
-    const result = await prisma.product.updateMany({
+    const existingProd = await prisma.product.findFirst({
       where: { id: productId, vendorId: target.vendorId },
-      data: {
-        ...(name ? { name } : {}),
-        ...(isActive !== undefined ? { isActive } : {}),
-        stockTotal,
-        basePriceKobo: BigInt(Math.round(priceNaira * 100)),
-        ...(primaryImageUrl ? { primaryImageUrl } : {}),
-        updatedAt: new Date(),
-      },
     });
-    if (result.count === 0) {
+    if (!existingProd) {
       return NextResponse.json(
         { error: "Product not found for impersonated vendor" },
         { status: 404 }
       );
     }
 
+    // Check if this product is mirrored or belongs to a Reseller-only account
+    const mirroredMatch = await prisma.resellerProductListing.findFirst({
+      where: {
+        OR: [{ resellerVendorId: target.vendorId }, { resellerUserId: target.id }],
+        skuCode: existingProd.skuCode,
+      },
+    });
+    const isMirrored = target.role === "DROPSHIPPER" || Boolean(mirroredMatch);
+
+    const requestedStock = Number(body.stockTotal ?? existingProd.stockTotal);
+    if (isMirrored && requestedStock !== existingProd.stockTotal) {
+      return NextResponse.json(
+        {
+          error:
+            "Inventory stock cannot be modified on mirrored dropship products — only the primary supplier controls stock.",
+        },
+        { status: 403 }
+      );
+    }
+
+    const stockTotal = isMirrored ? existingProd.stockTotal : requestedStock;
+    const priceNaira = Number(body.priceNaira ?? 0);
+    const primaryImageUrl = String(body.primaryImageUrl ?? "");
+    const name = body.name ? String(body.name).trim() : undefined;
+    const isActive = typeof body.isActive === "boolean" ? body.isActive : undefined;
+
+    await prisma.product.update({
+      where: { id: existingProd.id },
+      data: {
+        ...(name && !isMirrored ? { name } : {}),
+        ...(isActive !== undefined ? { isActive } : {}),
+        stockTotal,
+        basePriceKobo: BigInt(Math.round(priceNaira * 100)),
+        ...(primaryImageUrl && !isMirrored ? { primaryImageUrl } : {}),
+        updatedAt: new Date(),
+      },
+    });
+
     await recordAuditLog({
       adminId: auth.session.userId,
       targetUserId: target.legacyUserId,
       action: "IMPERSONATED_PRODUCT_FIX",
       ipAddress: auth.ipAddress,
-      metadata: { vendorId: target.vendorId, productId, stockTotal, priceNaira, isActive },
+      metadata: {
+        vendorId: target.vendorId,
+        productId,
+        stockTotal,
+        priceNaira,
+        isActive,
+        isMirrored,
+      },
     });
-    return NextResponse.json({ ok: true, message: "Product updated." });
+    return NextResponse.json({
+      ok: true,
+      message: isMirrored
+        ? "Mirrored product resale price/status updated (supplier stock untouched)."
+        : "Product updated.",
+    });
+  }
+
+  if (action === "UPDATE_MIRRORED_LISTING") {
+    if (!target.vendorId) {
+      return NextResponse.json({ error: "No linked store" }, { status: 404 });
+    }
+    const listingId = String(body.listingId ?? "");
+    const listing = await prisma.resellerProductListing.findFirst({
+      where: {
+        id: listingId,
+        OR: [{ resellerVendorId: target.vendorId }, { resellerUserId: target.id }],
+      },
+    });
+    if (!listing) {
+      return NextResponse.json({ error: "Mirrored listing not found" }, { status: 404 });
+    }
+    const resellerPriceNaira = Number(body.resellerPriceNaira ?? 0);
+    const resellerPriceKobo = BigInt(Math.round(resellerPriceNaira * 100));
+    if (resellerPriceKobo < listing.vendorCostKobo) {
+      return NextResponse.json(
+        { error: "Resale price cannot be lower than the supplier's wholesale cost." },
+        { status: 400 }
+      );
+    }
+    await prisma.resellerProductListing.update({
+      where: { id: listing.id },
+      data: {
+        resellerPriceKobo,
+        markupKobo: resellerPriceKobo - listing.vendorCostKobo,
+        isActive: typeof body.isActive === "boolean" ? body.isActive : listing.isActive,
+      },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: target.legacyUserId,
+      action: "IMPERSONATED_MIRRORED_PRICE_UPDATED",
+      ipAddress: auth.ipAddress,
+      metadata: { listingId, resellerPriceNaira, isActive: body.isActive },
+    });
+    return NextResponse.json({
+      ok: true,
+      message: "Mirrored listing resale price/status updated (supplier inventory read-only).",
+    });
   }
 
   if (action === "DELETE_PRODUCT") {
+    if (target.role === "DROPSHIPPER") {
+      return NextResponse.json(
+        { error: "Reseller accounts cannot delete master inventory products." },
+        { status: 403 }
+      );
+    }
     if (!target.vendorId) {
       return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
     }
@@ -506,8 +659,14 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true, message: "Order delivery & rider details updated." });
   }
 
-  // 5. SHIPPING ZONES: CREATE / TOGGLE / DELETE
+  // 5. SHIPPING ZONES: CREATE / TOGGLE (Vendors & Hybrid only)
   if (action === "CREATE_SHIPPING_ZONE") {
+    if (target.role === "DROPSHIPPER") {
+      return NextResponse.json(
+        { error: "Reseller accounts do not manage supplier shipping zones." },
+        { status: 403 }
+      );
+    }
     if (!target.vendorId) {
       return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
     }
@@ -647,8 +806,14 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  // 8. MARKET BOOST WHOLESALE PROFILE
+  // 8. MARKET BOOST WHOLESALE PROFILE (Vendors & Hybrid only)
   if (action === "UPSERT_MARKET_BOOST") {
+    if (target.role === "DROPSHIPPER") {
+      return NextResponse.json(
+        { error: "Reseller accounts cannot publish to the Market Boost wholesale supplier pool." },
+        { status: 403 }
+      );
+    }
     if (!target.vendorId) {
       return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
     }
@@ -689,8 +854,14 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ ok: true, message: "Market Boost wholesale listing updated." });
   }
 
-  // 9. TEAM MEMBERS: ADD / REMOVE
+  // 9. TEAM MEMBERS: ADD / REMOVE (Vendors & Hybrid only)
   if (action === "ADD_TEAM_MEMBER") {
+    if (target.role === "DROPSHIPPER") {
+      return NextResponse.json(
+        { error: "Store team members are only available on Vendor and Hybrid accounts." },
+        { status: 403 }
+      );
+    }
     if (!target.vendorId) {
       return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
     }

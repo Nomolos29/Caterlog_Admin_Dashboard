@@ -26,6 +26,19 @@ import { useDialog } from "@/components/DialogProvider";
 
 interface WorkspacePayload {
   adminRole: string;
+  capabilities: {
+    role: string;
+    subscriptionPlan: string;
+    canManageMasterProducts: boolean;
+    canEditMirroredStock: boolean;
+    canEditMirroredMarkup: boolean;
+    canManageShippingZones: boolean;
+    canManageMarketBoost: boolean;
+    canManageTeam: boolean;
+    canManagePaymentLinks: boolean;
+    canManageDiscounts: boolean;
+    canManageWhatsappBot: boolean;
+  };
   user: {
     id: string;
     email: string;
@@ -70,6 +83,16 @@ interface WorkspacePayload {
       stockTotal: number;
       stockReserved: number;
       primaryImageUrl: string;
+      isActive: boolean;
+      isMirrored?: boolean;
+    }>;
+    mirroredListings?: Array<{
+      id: string;
+      skuCode: string;
+      productName: string;
+      vendorCostNaira: number;
+      resellerPriceNaira: number;
+      markupNaira: number;
       isActive: boolean;
     }>;
     orders: Array<{
@@ -393,10 +416,18 @@ export default function ImpersonatedWorkspacePage() {
       {/* Header */}
       <div className="rounded-2xl border border-red-200 bg-gradient-to-r from-red-50 via-white to-white p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-red-600 text-white px-2.5 py-0.5 text-[10px] font-extrabold uppercase">
               Live Client Workspace
             </span>
+            <span className="rounded-full bg-indigo-100 text-indigo-800 px-2.5 py-0.5 text-[10px] font-bold">
+              Role: {data.capabilities?.role ?? data.user.role}
+            </span>
+            {data.capabilities?.subscriptionPlan && (
+              <span className="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-[10px] font-bold">
+                Plan: {data.capabilities.subscriptionPlan}
+              </span>
+            )}
             {v?.storePaused && (
               <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[10px] font-bold">
                 STORE PAUSED
@@ -442,8 +473,8 @@ export default function ImpersonatedWorkspacePage() {
         </div>
       ) : (
         <>
-          {/* 6-Tab Navigation */}
-          <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs">
+          {/* Sticky 6-Tab Navigation */}
+          <div className="sticky top-16 z-10 flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white/95 backdrop-blur-md p-1.5 shadow-sm">
             {[
               { k: "PROFILE", label: "Store Profile & Control", icon: Store },
               { k: "PRODUCTS", label: `Products (${v.products.length})`, icon: Package },
@@ -607,106 +638,160 @@ export default function ImpersonatedWorkspacePage() {
             </div>
           )}
 
-          {/* TAB 2: PRODUCTS & INVENTORY */}
+          {/* TAB 2: PRODUCTS & INVENTORY (Role & Mirrored-Inventory Aware) */}
           {tab === "PRODUCTS" && (
             <div className="space-y-6">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
-                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                  <Plus className="h-4 w-4 text-emerald-600" /> Add Product on Behalf of Client
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
-                  <input
-                    value={newProd.name}
-                    onChange={(e) => setNewProd({ ...newProd, name: e.target.value })}
-                    placeholder="Product Name *"
-                    className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-2"
-                  />
-                  <input
-                    type="number"
-                    value={newProd.priceNaira}
-                    onChange={(e) => setNewProd({ ...newProd, priceNaira: e.target.value })}
-                    placeholder="Price (₦) *"
-                    className="rounded-xl border border-slate-200 px-3 py-2"
-                  />
-                  <input
-                    type="number"
-                    value={newProd.stockTotal}
-                    onChange={(e) => setNewProd({ ...newProd, stockTotal: e.target.value })}
-                    placeholder="Stock Qty"
-                    className="rounded-xl border border-slate-200 px-3 py-2"
-                  />
-                  <input
-                    value={newProd.primaryImageUrl}
-                    onChange={(e) => setNewProd({ ...newProd, primaryImageUrl: e.target.value })}
-                    placeholder="Image URL (optional)"
-                    className="rounded-xl border border-slate-200 px-3 py-2"
-                  />
-                  <button
-                    onClick={async () => {
-                      const ok = await patchWorkspace({
-                        action: "CREATE_PRODUCT",
-                        ...newProd,
-                      });
-                      if (ok) {
-                        setNewProd({
-                          name: "",
-                          skuCode: "",
-                          priceNaira: "",
-                          stockTotal: "10",
-                          category: "",
-                          primaryImageUrl: "",
+              {data.capabilities?.canManageMasterProducts ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                  <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <Plus className="h-4 w-4 text-emerald-600" /> Add Master Product on Behalf of Vendor
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                    <input
+                      value={newProd.name}
+                      onChange={(e) => setNewProd({ ...newProd, name: e.target.value })}
+                      placeholder="Product Name *"
+                      className="sm:col-span-2 rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                    <input
+                      type="number"
+                      value={newProd.priceNaira}
+                      onChange={(e) => setNewProd({ ...newProd, priceNaira: e.target.value })}
+                      placeholder="Price (₦) *"
+                      className="rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                    <input
+                      type="number"
+                      value={newProd.stockTotal}
+                      onChange={(e) => setNewProd({ ...newProd, stockTotal: e.target.value })}
+                      placeholder="Stock Qty"
+                      className="rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                    <input
+                      value={newProd.primaryImageUrl}
+                      onChange={(e) => setNewProd({ ...newProd, primaryImageUrl: e.target.value })}
+                      placeholder="Image URL (optional)"
+                      className="rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                    <button
+                      onClick={async () => {
+                        const ok = await patchWorkspace({
+                          action: "CREATE_PRODUCT",
+                          ...newProd,
                         });
-                      }
-                    }}
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 cursor-pointer"
-                  >
-                    + Add Product
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="text-[10px] uppercase text-slate-500 border-b border-slate-200">
-                    <tr>
-                      <th className="py-2.5 pr-3">Product / SKU</th>
-                      <th className="py-2.5 pr-3">Price (₦)</th>
-                      <th className="py-2.5 pr-3">Stock</th>
-                      <th className="py-2.5 pr-3">Image URL</th>
-                      <th className="py-2.5 pr-3">Status</th>
-                      <th className="py-2.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {v.products.map((p) => (
-                      <ProductEditRow
-                        key={p.id}
-                        product={p}
-                        onSave={(productId, priceNaira, stockTotal, primaryImageUrl, isActive) =>
-                          patchWorkspace({
-                            action: "UPDATE_PRODUCT",
-                            productId,
-                            priceNaira,
-                            stockTotal,
-                            primaryImageUrl,
-                            isActive,
-                          })
-                        }
-                        onDelete={async (productId, name) => {
-                          const ok = await dialog.confirm({
-                            title: `Remove ${name}?`,
-                            description:
-                              "If this product has past orders, it will be safely deactivated instead of hard-deleted.",
-                            confirmLabel: "Remove Product",
-                            tone: "danger",
+                        if (ok) {
+                          setNewProd({
+                            name: "",
+                            skuCode: "",
+                            priceNaira: "",
+                            stockTotal: "10",
+                            category: "",
+                            primaryImageUrl: "",
                           });
-                          if (ok) await patchWorkspace({ action: "DELETE_PRODUCT", productId });
-                        }}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                        }
+                      }}
+                      className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-2 cursor-pointer"
+                    >
+                      + Add Product
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs font-semibold text-amber-900">
+                  Reseller / Dropshipper Account: Creating master products and editing supplier-owned inventory stock are locked. You can adjust resale markup prices and listing visibility below.
+                </div>
+              )}
+
+              {/* Mirrored Dropship Listings (Supplier Inventory Read-Only) */}
+              {(v.mirroredListings?.length ?? 0) > 0 && (
+                <div className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-xs space-y-3 overflow-x-auto">
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm font-bold text-slate-900">
+                      Mirrored Dropship Listings ({v.mirroredListings?.length ?? 0})
+                    </div>
+                    <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                      Supplier Controls Stock · Markup Only
+                    </span>
+                  </div>
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="py-2 pr-3">Mirrored Product / SKU</th>
+                        <th className="py-2 pr-3">Supplier Cost</th>
+                        <th className="py-2 pr-3">Resale Price (₦)</th>
+                        <th className="py-2 pr-3">Inventory</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2 text-right">Save</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(v.mirroredListings ?? []).map((ml) => (
+                        <MirroredEditRow
+                          key={ml.id}
+                          listing={ml}
+                          onSave={(listingId, resellerPriceNaira, isActive) =>
+                            patchWorkspace({
+                              action: "UPDATE_MIRRORED_LISTING",
+                              listingId,
+                              resellerPriceNaira,
+                              isActive,
+                            })
+                          }
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {v.products.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs overflow-x-auto">
+                  <div className="text-sm font-bold text-slate-900 mb-3">
+                    Store Catalog Products ({v.products.length})
+                  </div>
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-[10px] uppercase text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 pr-3">Product / SKU</th>
+                        <th className="py-2.5 pr-3">Price (₦)</th>
+                        <th className="py-2.5 pr-3">Stock</th>
+                        <th className="py-2.5 pr-3">Image URL</th>
+                        <th className="py-2.5 pr-3">Status</th>
+                        <th className="py-2.5 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {v.products.map((p) => (
+                        <ProductEditRow
+                          key={p.id}
+                          product={p}
+                          canDelete={Boolean(data.capabilities?.canManageMasterProducts) && !p.isMirrored}
+                          onSave={(productId, priceNaira, stockTotal, primaryImageUrl, isActive) =>
+                            patchWorkspace({
+                              action: "UPDATE_PRODUCT",
+                              productId,
+                              priceNaira,
+                              stockTotal,
+                              primaryImageUrl,
+                              isActive,
+                            })
+                          }
+                          onDelete={async (productId, name) => {
+                            const ok = await dialog.confirm({
+                              title: `Remove ${name}?`,
+                              description:
+                                "If this product has past orders, it will be safely deactivated instead of hard-deleted.",
+                              confirmLabel: "Remove Product",
+                              tone: "danger",
+                            });
+                            if (ok) await patchWorkspace({ action: "DELETE_PRODUCT", productId });
+                          }}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
@@ -913,68 +998,76 @@ export default function ImpersonatedWorkspacePage() {
           {/* TAB 5: SHIPPING ZONES, DISCOUNTS & PAYMENT LINKS */}
           {tab === "COMMERCE" && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Shipping Zones */}
+              {/* Shipping Zones (Vendors & Hybrid only) */}
               <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
                 <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <Truck className="h-4 w-4 text-violet-600" /> Shipping Zones
                 </div>
-                <div className="space-y-2 text-xs">
-                  <input
-                    value={newZone.name}
-                    onChange={(e) => setNewZone({ ...newZone, name: e.target.value })}
-                    placeholder="Zone (e.g. Lagos Island)"
-                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5"
-                  />
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      value={newZone.feeNaira}
-                      onChange={(e) => setNewZone({ ...newZone, feeNaira: e.target.value })}
-                      placeholder="Fee (₦)"
-                      className="w-1/2 rounded-xl border border-slate-200 px-3 py-1.5"
-                    />
-                    <button
-                      onClick={async () => {
-                        const ok = await patchWorkspace({
-                          action: "CREATE_SHIPPING_ZONE",
-                          ...newZone,
-                        });
-                        if (ok) setNewZone({ name: "", feeNaira: "", estimatedDays: "1-2 days" });
-                      }}
-                      className="w-1/2 rounded-xl bg-slate-900 text-white font-bold py-1.5 cursor-pointer"
-                    >
-                      + Add Zone
-                    </button>
-                  </div>
-                </div>
-                <div className="divide-y divide-slate-100 text-xs pt-2">
-                  {v.shippingZones.map((z) => (
-                    <div key={z.id} className="py-2 flex items-center justify-between">
-                      <div>
-                        <div className="font-semibold text-slate-900">{z.name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          ₦{z.feeNaira.toLocaleString()}
-                        </div>
+                {!data.capabilities?.canManageShippingZones ? (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                    Not available for Reseller accounts — fulfillment shipping zones are managed by the primary supplier or Caterlog Logistics.
+                  </p>
+                ) : (
+                  <>
+                    <div className="space-y-2 text-xs">
+                      <input
+                        value={newZone.name}
+                        onChange={(e) => setNewZone({ ...newZone, name: e.target.value })}
+                        placeholder="Zone (e.g. Lagos Island)"
+                        className="w-full rounded-xl border border-slate-200 px-3 py-1.5"
+                      />
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          value={newZone.feeNaira}
+                          onChange={(e) => setNewZone({ ...newZone, feeNaira: e.target.value })}
+                          placeholder="Fee (₦)"
+                          className="w-1/2 rounded-xl border border-slate-200 px-3 py-1.5"
+                        />
+                        <button
+                          onClick={async () => {
+                            const ok = await patchWorkspace({
+                              action: "CREATE_SHIPPING_ZONE",
+                              ...newZone,
+                            });
+                            if (ok) setNewZone({ name: "", feeNaira: "", estimatedDays: "1-2 days" });
+                          }}
+                          className="w-1/2 rounded-xl bg-slate-900 text-white font-bold py-1.5 cursor-pointer"
+                        >
+                          + Add Zone
+                        </button>
                       </div>
-                      <button
-                        onClick={() =>
-                          patchWorkspace({
-                            action: "TOGGLE_SHIPPING_ZONE",
-                            zoneId: z.id,
-                            isActive: !z.isActive,
-                          })
-                        }
-                        className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
-                          z.isActive
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-slate-100 text-slate-500"
-                        }`}
-                      >
-                        {z.isActive ? "ACTIVE" : "PAUSED"}
-                      </button>
                     </div>
-                  ))}
-                </div>
+                    <div className="divide-y divide-slate-100 text-xs pt-2">
+                      {v.shippingZones.map((z) => (
+                        <div key={z.id} className="py-2 flex items-center justify-between">
+                          <div>
+                            <div className="font-semibold text-slate-900">{z.name}</div>
+                            <div className="text-[11px] text-slate-500">
+                              ₦{z.feeNaira.toLocaleString()}
+                            </div>
+                          </div>
+                          <button
+                            onClick={() =>
+                              patchWorkspace({
+                                action: "TOGGLE_SHIPPING_ZONE",
+                                zoneId: z.id,
+                                isActive: !z.isActive,
+                              })
+                            }
+                            className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                              z.isActive
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-slate-100 text-slate-500"
+                            }`}
+                          >
+                            {z.isActive ? "ACTIVE" : "PAUSED"}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* Promo Codes */}
@@ -1115,59 +1208,65 @@ export default function ImpersonatedWorkspacePage() {
             </div>
           )}
 
-          {/* TAB 6: MARKET BOOST, TEAM MEMBERS & CUSTOMERS */}
+          {/* TAB 6: MARKET BOOST, TEAM MEMBERS & CUSTOMERS (Role & Tier Gated) */}
           {tab === "GROWTH" && (
             <div className="space-y-6">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
-                <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4 text-fuchsia-600" /> Market Boost Wholesale Profile
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-                  <input
-                    value={mb.category}
-                    onChange={(e) => setMb({ ...mb, category: e.target.value })}
-                    placeholder="Category"
-                    className="rounded-xl border border-slate-200 px-3 py-2"
-                  />
-                  <input
-                    value={mb.moq}
-                    onChange={(e) => setMb({ ...mb, moq: e.target.value })}
-                    placeholder="MOQ (e.g. 5 units)"
-                    className="rounded-xl border border-slate-200 px-3 py-2"
-                  />
-                  <input
-                    type="number"
-                    value={mb.startingPriceNaira}
-                    onChange={(e) => setMb({ ...mb, startingPriceNaira: Number(e.target.value) })}
-                    placeholder="Starting Price (₦)"
-                    className="rounded-xl border border-slate-200 px-3 py-2"
-                  />
-                  <div className="flex items-center gap-4">
-                    <label className="flex items-center gap-1.5 font-semibold">
-                      <input
-                        type="checkbox"
-                        checked={mb.isPublished}
-                        onChange={(e) => setMb({ ...mb, isPublished: e.target.checked })}
-                      />
-                      Published
-                    </label>
-                    <label className="flex items-center gap-1.5 font-semibold">
-                      <input
-                        type="checkbox"
-                        checked={mb.allowInterstate}
-                        onChange={(e) => setMb({ ...mb, allowInterstate: e.target.checked })}
-                      />
-                      Interstate
-                    </label>
+              {data.capabilities?.canManageMarketBoost ? (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 shadow-xs">
+                  <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-fuchsia-600" /> Market Boost Wholesale Profile
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                    <input
+                      value={mb.category}
+                      onChange={(e) => setMb({ ...mb, category: e.target.value })}
+                      placeholder="Category"
+                      className="rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                    <input
+                      value={mb.moq}
+                      onChange={(e) => setMb({ ...mb, moq: e.target.value })}
+                      placeholder="MOQ (e.g. 5 units)"
+                      className="rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                    <input
+                      type="number"
+                      value={mb.startingPriceNaira}
+                      onChange={(e) => setMb({ ...mb, startingPriceNaira: Number(e.target.value) })}
+                      placeholder="Starting Price (₦)"
+                      className="rounded-xl border border-slate-200 px-3 py-2"
+                    />
+                    <div className="flex items-center gap-4">
+                      <label className="flex items-center gap-1.5 font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={mb.isPublished}
+                          onChange={(e) => setMb({ ...mb, isPublished: e.target.checked })}
+                        />
+                        Published
+                      </label>
+                      <label className="flex items-center gap-1.5 font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={mb.allowInterstate}
+                          onChange={(e) => setMb({ ...mb, allowInterstate: e.target.checked })}
+                        />
+                        Interstate
+                      </label>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => patchWorkspace({ action: "UPSERT_MARKET_BOOST", ...mb })}
+                    className="rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white px-4 py-2 text-xs font-bold cursor-pointer"
+                  >
+                    Save Market Boost Listing
+                  </button>
                 </div>
-                <button
-                  onClick={() => patchWorkspace({ action: "UPSERT_MARKET_BOOST", ...mb })}
-                  className="rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white px-4 py-2 text-xs font-bold cursor-pointer"
-                >
-                  Save Market Boost Listing
-                </button>
-              </div>
+              ) : (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                  <strong>Market Boost Wholesale Pool:</strong> Locked for this account ({data.capabilities?.role} / {data.capabilities?.subscriptionPlan}). Only <strong>$15 Growth</strong> and <strong>$20 Pro Concierge</strong> Vendors can publish wholesale listings.
+                </div>
+              )}
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Team Members */}
@@ -1175,62 +1274,70 @@ export default function ImpersonatedWorkspacePage() {
                   <div className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                     <Users className="h-4 w-4 text-indigo-600" /> Store Team Members
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                    <input
-                      value={newMember.name}
-                      onChange={(e) => setNewMember({ ...newMember, name: e.target.value })}
-                      placeholder="Attendant Name"
-                      className="rounded-xl border border-slate-200 px-3 py-1.5"
-                    />
-                    <input
-                      value={newMember.email}
-                      onChange={(e) => setNewMember({ ...newMember, email: e.target.value })}
-                      placeholder="Email"
-                      className="rounded-xl border border-slate-200 px-3 py-1.5"
-                    />
-                    <button
-                      onClick={async () => {
-                        const ok = await patchWorkspace({
-                          action: "ADD_TEAM_MEMBER",
-                          ...newMember,
-                        });
-                        if (ok) setNewMember({ name: "", email: "", role: "Store Attendant" });
-                      }}
-                      className="rounded-xl bg-slate-900 text-white font-bold py-1.5 cursor-pointer"
-                    >
-                      + Add Staff
-                    </button>
-                  </div>
-                  <div className="divide-y divide-slate-100 text-xs">
-                    {v.teamMembers.map((m) => (
-                      <div key={m.id} className="py-2 flex items-center justify-between">
-                        <div>
-                          <div className="font-semibold text-slate-900">{m.name}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {m.email} · {m.role}
-                          </div>
-                        </div>
+                  {!data.capabilities?.canManageTeam ? (
+                    <p className="text-xs text-slate-500">
+                      Team attendants are only available on Vendor &amp; Hybrid accounts.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <input
+                          value={newMember.name}
+                          onChange={(e) => setNewMember({ ...newMember, name: e.target.value })}
+                          placeholder="Attendant Name"
+                          className="rounded-xl border border-slate-200 px-3 py-1.5"
+                        />
+                        <input
+                          value={newMember.email}
+                          onChange={(e) => setNewMember({ ...newMember, email: e.target.value })}
+                          placeholder="Email"
+                          className="rounded-xl border border-slate-200 px-3 py-1.5"
+                        />
                         <button
                           onClick={async () => {
-                            const ok = await dialog.confirm({
-                              title: `Remove ${m.name}?`,
-                              description: "This attendant will immediately lose store access.",
-                              confirmLabel: "Remove",
-                              tone: "danger",
+                            const ok = await patchWorkspace({
+                              action: "ADD_TEAM_MEMBER",
+                              ...newMember,
                             });
-                            if (ok)
-                              await patchWorkspace({
-                                action: "REMOVE_TEAM_MEMBER",
-                                memberId: m.id,
-                              });
+                            if (ok) setNewMember({ name: "", email: "", role: "Store Attendant" });
                           }}
-                          className="rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 px-2 py-1 text-[10px] font-bold cursor-pointer"
+                          className="rounded-xl bg-slate-900 text-white font-bold py-1.5 cursor-pointer"
                         >
-                          Remove
+                          + Add Staff
                         </button>
                       </div>
-                    ))}
-                  </div>
+                      <div className="divide-y divide-slate-100 text-xs">
+                        {v.teamMembers.map((m) => (
+                          <div key={m.id} className="py-2 flex items-center justify-between">
+                            <div>
+                              <div className="font-semibold text-slate-900">{m.name}</div>
+                              <div className="text-[11px] text-slate-500">
+                                {m.email} · {m.role}
+                              </div>
+                            </div>
+                            <button
+                              onClick={async () => {
+                                const ok = await dialog.confirm({
+                                  title: `Remove ${m.name}?`,
+                                  description: "This attendant will immediately lose store access.",
+                                  confirmLabel: "Remove",
+                                  tone: "danger",
+                                });
+                                if (ok)
+                                  await patchWorkspace({
+                                    action: "REMOVE_TEAM_MEMBER",
+                                    memberId: m.id,
+                                  });
+                              }}
+                              className="rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 px-2 py-1 text-[10px] font-bold cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Top Customers */}
@@ -1267,10 +1374,12 @@ export default function ImpersonatedWorkspacePage() {
 
 function ProductEditRow({
   product,
+  canDelete,
   onSave,
   onDelete,
 }: {
   product: NonNullable<WorkspacePayload["vendor"]>["products"][number];
+  canDelete: boolean;
   onSave: (
     id: string,
     price: number,
@@ -1284,11 +1393,19 @@ function ProductEditRow({
   const [stock, setStock] = useState(product.stockTotal);
   const [img, setImg] = useState(product.primaryImageUrl);
   const [active, setActive] = useState(product.isActive);
+  const isMirrored = Boolean(product.isMirrored);
 
   return (
     <tr>
       <td className="py-2.5 pr-3">
-        <div className="font-semibold text-slate-900">{product.name}</div>
+        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+          {product.name}
+          {isMirrored && (
+            <span className="rounded bg-indigo-100 text-indigo-700 px-1.5 py-0.5 text-[9px] font-bold">
+              MIRRORED
+            </span>
+          )}
+        </div>
         <div className="font-mono text-[10px] text-slate-400">{product.skuCode}</div>
       </td>
       <td className="py-2.5 pr-3">
@@ -1300,19 +1417,29 @@ function ProductEditRow({
         />
       </td>
       <td className="py-2.5 pr-3">
-        <input
-          type="number"
-          value={stock}
-          onChange={(e) => setStock(Number(e.target.value))}
-          className="w-16 rounded-lg border border-slate-200 px-2 py-1"
-        />
+        {isMirrored ? (
+          <span
+            title="Supplier-owned inventory — read only"
+            className="inline-block rounded-lg bg-slate-100 border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-500"
+          >
+            {stock} (Locked)
+          </span>
+        ) : (
+          <input
+            type="number"
+            value={stock}
+            onChange={(e) => setStock(Number(e.target.value))}
+            className="w-16 rounded-lg border border-slate-200 px-2 py-1"
+          />
+        )}
       </td>
       <td className="py-2.5 pr-3">
         <input
           type="text"
+          disabled={isMirrored}
           value={img}
           onChange={(e) => setImg(e.target.value)}
-          className="w-44 rounded-lg border border-slate-200 px-2 py-1 font-mono text-[10px]"
+          className="w-44 rounded-lg border border-slate-200 px-2 py-1 font-mono text-[10px] disabled:bg-slate-50 disabled:text-slate-400"
         />
       </td>
       <td className="py-2.5 pr-3">
@@ -1327,17 +1454,74 @@ function ProductEditRow({
       </td>
       <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
         <button
-          onClick={() => onSave(product.id, price, stock, img, active)}
+          onClick={() => onSave(product.id, price, isMirrored ? product.stockTotal : stock, img, active)}
           className="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
         >
           Save
         </button>
+        {canDelete && (
+          <button
+            onClick={() => onDelete(product.id, product.name)}
+            className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 p-1 text-rose-600 cursor-pointer align-middle"
+            title="Remove Product"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function MirroredEditRow({
+  listing,
+  onSave,
+}: {
+  listing: NonNullable<NonNullable<WorkspacePayload["vendor"]>["mirroredListings"]>[number];
+  onSave: (id: string, resellerPriceNaira: number, isActive: boolean) => void;
+}) {
+  const [resalePrice, setResalePrice] = useState(listing.resellerPriceNaira);
+  const [active, setActive] = useState(listing.isActive);
+
+  return (
+    <tr>
+      <td className="py-2.5 pr-3">
+        <div className="font-semibold text-slate-900">{listing.productName}</div>
+        <div className="font-mono text-[10px] text-slate-400">{listing.skuCode}</div>
+      </td>
+      <td className="py-2.5 pr-3 font-mono text-slate-600">
+        ₦{listing.vendorCostNaira.toLocaleString()}
+      </td>
+      <td className="py-2.5 pr-3">
+        <input
+          type="number"
+          min={listing.vendorCostNaira}
+          value={resalePrice}
+          onChange={(e) => setResalePrice(Number(e.target.value))}
+          className="w-24 rounded-lg border border-slate-200 px-2 py-1"
+        />
+      </td>
+      <td className="py-2.5 pr-3">
+        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">
+          Supplier Controlled
+        </span>
+      </td>
+      <td className="py-2.5 pr-3">
         <button
-          onClick={() => onDelete(product.id, product.name)}
-          className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 p-1 text-rose-600 cursor-pointer align-middle"
-          title="Remove Product"
+          onClick={() => setActive((v) => !v)}
+          className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+            active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"
+          }`}
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          {active ? "ACTIVE" : "PAUSED"}
+        </button>
+      </td>
+      <td className="py-2.5 text-right">
+        <button
+          onClick={() => onSave(listing.id, resalePrice, active)}
+          className="rounded-lg bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+        >
+          Save
         </button>
       </td>
     </tr>

@@ -378,11 +378,13 @@ export function AdminShell({
         />
       )}
 
-      <div className="flex flex-1">
+      <div className="flex flex-1 items-start">
         <aside
           className={`${
             mobileOpen ? "fixed inset-y-0 left-0 z-40 flex shadow-2xl" : "hidden"
-          } lg:flex flex-col w-64 shrink-0 bg-white border-r border-slate-200/90`}
+          } lg:flex lg:sticky ${
+            impersonation ? "lg:top-11 lg:h-[calc(100vh-2.75rem)]" : "lg:top-0 lg:h-screen"
+          } flex-col w-64 shrink-0 bg-white border-r border-slate-200/90`}
         >
           <div className="h-16 px-5 flex items-center justify-between border-b border-slate-100">
             <Link href="/admin" className="flex items-center gap-3">
