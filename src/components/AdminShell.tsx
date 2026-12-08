@@ -29,6 +29,7 @@ import {
   ArrowRight,
   ShieldBan,
   Database,
+  BarChart3,
 } from "lucide-react";
 
 export interface AdminUserInfo {
@@ -81,6 +82,14 @@ const NAV_ITEMS: NavItem[] = [
     icon: LayoutDashboard,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-emerald-600",
+  },
+  {
+    href: "/admin/analytics",
+    label: "System Analysis",
+    section: "Overview",
+    icon: BarChart3,
+    roles: ["SUPER_ADMIN", "FINANCE_OFFICER", "SUPPORT_AGENT"],
+    accent: "text-indigo-600",
   },
   {
     href: "/admin/approvals",
