@@ -27,6 +27,8 @@ import {
   Webhook,
   Megaphone,
   ArrowRight,
+  ShieldBan,
+  Database,
 } from "lucide-react";
 
 export interface AdminUserInfo {
@@ -64,6 +66,7 @@ interface SearchResult {
 interface NavItem {
   href: string;
   label: string;
+  section: "Overview" | "Users & Safety" | "Commerce & Finance" | "System & Ops";
   icon: React.ComponentType<{ className?: string }>;
   roles: string[];
   accent: string;
@@ -74,6 +77,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin",
     label: "360° Command Center",
+    section: "Overview",
     icon: LayoutDashboard,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-emerald-600",
@@ -81,6 +85,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/approvals",
     label: "Approvals Queue",
+    section: "Overview",
     icon: CheckSquare,
     roles: ["SUPER_ADMIN", "FINANCE_OFFICER"],
     accent: "text-rose-600",
@@ -89,6 +94,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/disputes",
     label: "Disputes & Tickets",
+    section: "Overview",
     icon: MessageSquareWarning,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-orange-600",
@@ -97,6 +103,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/users",
     label: "User Directory",
+    section: "Users & Safety",
     icon: Users,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-sky-600",
@@ -104,22 +111,32 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/kyc",
     label: "KYC Compliance",
+    section: "Users & Safety",
     icon: FileCheck2,
     roles: ["SUPER_ADMIN", "FINANCE_OFFICER"],
     accent: "text-amber-600",
     alertKey: "pendingKyc",
   },
   {
-    href: "/admin/channels",
-    label: "Social & Bot Health",
-    icon: Wifi,
+    href: "/admin/safety",
+    label: "Safety, Bans & WA Block",
+    section: "Users & Safety",
+    icon: ShieldBan,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
-    accent: "text-teal-600",
-    alertKey: "brokenWhatsapp",
+    accent: "text-rose-600",
+  },
+  {
+    href: "/admin/lifecycle",
+    label: "Dormant & DB Cleanup",
+    section: "Users & Safety",
+    icon: Database,
+    roles: ["SUPER_ADMIN"],
+    accent: "text-slate-600",
   },
   {
     href: "/admin/orders",
     label: "Orders & Escrow",
+    section: "Commerce & Finance",
     icon: ShoppingBag,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-indigo-600",
@@ -128,21 +145,15 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/payouts",
     label: "Payouts Ledger",
+    section: "Commerce & Finance",
     icon: Landmark,
     roles: ["SUPER_ADMIN", "FINANCE_OFFICER"],
     accent: "text-emerald-600",
   },
   {
-    href: "/admin/logistics",
-    label: "Logistics & Pickups",
-    icon: Truck,
-    roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
-    accent: "text-violet-600",
-    alertKey: "awaitingPickup",
-  },
-  {
     href: "/admin/treasury",
     label: "Subscriptions & USDT",
+    section: "Commerce & Finance",
     icon: Coins,
     roles: ["SUPER_ADMIN", "FINANCE_OFFICER"],
     accent: "text-amber-600",
@@ -150,13 +161,33 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/catalog",
     label: "Catalog & Wholesale",
+    section: "Commerce & Finance",
     icon: Layers,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
     accent: "text-pink-600",
   },
   {
+    href: "/admin/channels",
+    label: "Social & Bot Health",
+    section: "System & Ops",
+    icon: Wifi,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
+    accent: "text-teal-600",
+    alertKey: "brokenWhatsapp",
+  },
+  {
+    href: "/admin/logistics",
+    label: "Logistics & Pickups",
+    section: "System & Ops",
+    icon: Truck,
+    roles: ["SUPER_ADMIN", "SUPPORT_AGENT"],
+    accent: "text-violet-600",
+    alertKey: "awaitingPickup",
+  },
+  {
     href: "/admin/webhooks",
     label: "Webhook DLQ & Replay",
+    section: "System & Ops",
     icon: Webhook,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-cyan-600",
@@ -165,6 +196,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/broadcasts",
     label: "Platform Broadcasts",
+    section: "System & Ops",
     icon: Megaphone,
     roles: ["SUPER_ADMIN"],
     accent: "text-fuchsia-600",
@@ -172,6 +204,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/admin/settings",
     label: "Settings & Audit Log",
+    section: "System & Ops",
     icon: Settings,
     roles: ["SUPER_ADMIN", "SUPPORT_AGENT", "FINANCE_OFFICER"],
     accent: "text-slate-600",
@@ -363,48 +396,57 @@ export function AdminShell({
             </button>
           </div>
 
-          <div className="px-4 pt-4 pb-2 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-            Operations
-          </div>
+          <nav className="px-3 pt-3 space-y-4 flex-1 overflow-y-auto pb-4">
+            {(["Overview", "Users & Safety", "Commerce & Finance", "System & Ops"] as const).map(
+              (section) => {
+                const items = visibleNavItems.filter((i) => i.section === section);
+                if (items.length === 0) return null;
+                return (
+                  <div key={section} className="space-y-1">
+                    <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                      {section}
+                    </div>
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const active =
+                        item.href === "/admin"
+                          ? pathname === "/" || pathname === "/admin"
+                          : pathname.startsWith(item.href) ||
+                            (item.href === "/admin/settings" &&
+                              pathname.startsWith("/admin/audit-logs"));
+                      const count = item.alertKey ? alerts[item.alertKey] : 0;
 
-          <nav className="px-3 space-y-1 flex-1 overflow-y-auto pb-4">
-            {visibleNavItems.map((item) => {
-              const Icon = item.icon;
-              const active =
-                item.href === "/admin"
-                  ? pathname === "/" || pathname === "/admin"
-                  : pathname.startsWith(item.href) ||
-                    (item.href === "/admin/settings" &&
-                      pathname.startsWith("/admin/audit-logs"));
-              const count = item.alertKey ? alerts[item.alertKey] : 0;
-
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                    active
-                      ? "bg-gradient-to-r from-emerald-50 to-teal-50/70 text-emerald-900 ring-1 ring-emerald-200/80 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${
-                        active ? "text-emerald-600" : item.accent
-                      }`}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {count > 0 && (
-                    <span className="shrink-0 rounded-full bg-rose-500 text-white px-2 py-0.5 text-[10px] font-bold tabular-nums">
-                      {count}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => setMobileOpen(false)}
+                          className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                            active
+                              ? "bg-gradient-to-r from-emerald-50 to-teal-50/70 text-emerald-900 ring-1 ring-emerald-200/80 shadow-2xs"
+                              : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon
+                              className={`h-4 w-4 shrink-0 ${
+                                active ? "text-emerald-600" : item.accent
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {count > 0 && (
+                            <span className="shrink-0 rounded-full bg-rose-500 text-white px-2 py-0.5 text-[10px] font-bold tabular-nums">
+                              {count}
+                            </span>
+                          )}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                );
+              }
+            )}
 
             {canImpersonate && (
               <Link

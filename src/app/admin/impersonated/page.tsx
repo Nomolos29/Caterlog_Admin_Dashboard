@@ -27,6 +27,31 @@ interface WorkspacePayload {
     copilotIdleSeconds: number;
     reservationTtlMinutes: number;
     verificationStatus: string;
+    storePaused?: boolean;
+    conservatorshipActive?: boolean;
+    conservatorshipReason?: string | null;
+    shippingZones?: Array<{
+      id: string;
+      name: string;
+      feeNaira: number;
+      estimatedDays: string | null;
+      isActive: boolean;
+    }>;
+    discounts?: Array<{
+      id: string;
+      code: string;
+      type: string;
+      value: number;
+      usedCount: number;
+      isActive: boolean;
+    }>;
+    teamMembers?: Array<{
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      status: string;
+    }>;
     products: Array<{
       id: string;
       skuCode: string;
@@ -149,7 +174,66 @@ export default function ImpersonatedWorkspacePage() {
     if (res.ok) {
       setNotice(`Order state updated to ${status} (logged to AdminAuditLog).`);
       loadWorkspace();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      setNotice(err.error || "Failed to update order status");
     }
+  }
+
+  async function toggleStorePause(paused: boolean) {
+    const res = await fetch("/api/admin/impersonated-workspace", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "TOGGLE_STORE_PAUSE", paused }),
+    });
+    if (res.ok) {
+      setNotice(paused ? "Storefront paused immediately." : "Storefront resumed.");
+      loadWorkspace();
+    }
+  }
+
+  async function toggleConservatorship(enable: boolean) {
+    if (!data) return;
+    const reason = enable
+      ? window.prompt("Reason for activating Emergency Conservatorship (locks out owner):")
+      : "Lifting conservatorship";
+    if (enable && (!reason || reason.trim().length < 4)) return;
+    const res = await fetch(`/api/admin/users/${data.user.id}/action`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "TOGGLE_CONSERVATORSHIP", enable, reason }),
+    });
+    const json = await res.json().catch(() => ({}));
+    setNotice(json.message || json.error || "Updated conservatorship");
+    if (res.ok) loadWorkspace();
+  }
+
+  async function toggleZone(zoneId: string, isActive: boolean) {
+    await fetch("/api/admin/impersonated-workspace", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "TOGGLE_SHIPPING_ZONE", zoneId, isActive }),
+    });
+    loadWorkspace();
+  }
+
+  async function toggleDiscount(discountId: string, isActive: boolean) {
+    await fetch("/api/admin/impersonated-workspace", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "TOGGLE_DISCOUNT", discountId, isActive }),
+    });
+    loadWorkspace();
+  }
+
+  async function removeTeamMember(memberId: string) {
+    if (!window.confirm("Remove this team member from the store?")) return;
+    await fetch("/api/admin/impersonated-workspace", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "REMOVE_TEAM_MEMBER", memberId }),
+    });
+    loadWorkspace();
   }
 
   if (loading) {
@@ -362,6 +446,141 @@ export default function ImpersonatedWorkspacePage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          {/* Full Business Control: Conservatorship, Store Pause, Zones, Discounts & Team */}
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-slate-900">
+                  Full Business Control &amp; Emergency Conservatorship
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Pause the storefront or activate Conservatorship to lock out the owner while Caterlog Ops fulfills or refunds open orders.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => toggleStorePause(!data.vendor?.storePaused)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer ${
+                    data.vendor.storePaused
+                      ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                      : "bg-amber-600 text-white hover:bg-amber-700"
+                  }`}
+                >
+                  {data.vendor.storePaused ? "Resume Storefront" : "Pause Storefront"}
+                </button>
+                <button
+                  onClick={() => toggleConservatorship(!data.vendor?.conservatorshipActive)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer ${
+                    data.vendor.conservatorshipActive
+                      ? "bg-slate-900 text-white hover:bg-slate-800"
+                      : "bg-rose-600 text-white hover:bg-rose-700"
+                  }`}
+                >
+                  {data.vendor.conservatorshipActive
+                    ? "Lift Conservatorship"
+                    : "Activate Conservatorship (Lock Owner)"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Shipping Zones */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+              <div className="text-sm font-bold text-slate-900">
+                Shipping Zones ({data.vendor.shippingZones?.length ?? 0})
+              </div>
+              {(data.vendor.shippingZones ?? []).length === 0 ? (
+                <p className="text-xs text-slate-400">No shipping zones configured.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs">
+                  {(data.vendor.shippingZones ?? []).map((z) => (
+                    <div key={z.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-slate-900">{z.name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          ₦{z.feeNaira.toLocaleString()} {z.estimatedDays ? `· ${z.estimatedDays}` : ""}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => toggleZone(z.id, !z.isActive)}
+                        className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                          z.isActive
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {z.isActive ? "ACTIVE" : "PAUSED"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Discounts */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+              <div className="text-sm font-bold text-slate-900">
+                Promo Codes &amp; Discounts ({data.vendor.discounts?.length ?? 0})
+              </div>
+              {(data.vendor.discounts ?? []).length === 0 ? (
+                <p className="text-xs text-slate-400">No discount codes created.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs">
+                  {(data.vendor.discounts ?? []).map((d) => (
+                    <div key={d.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-mono font-bold text-slate-900">{d.code}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {d.type} · Used {d.usedCount}×
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => toggleDiscount(d.id, !d.isActive)}
+                        className={`rounded-lg px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                          d.isActive
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-slate-100 text-slate-500"
+                        }`}
+                      >
+                        {d.isActive ? "ACTIVE" : "DISABLED"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Team Members */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+              <div className="text-sm font-bold text-slate-900">
+                Store Team Members ({data.vendor.teamMembers?.length ?? 0})
+              </div>
+              {(data.vendor.teamMembers ?? []).length === 0 ? (
+                <p className="text-xs text-slate-400">No store attendants invited.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 text-xs">
+                  {(data.vendor.teamMembers ?? []).map((m) => (
+                    <div key={m.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 truncate">{m.name}</div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {m.email} · {m.role}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => removeTeamMember(m.id)}
+                        className="rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 px-2 py-1 text-[10px] font-bold cursor-pointer shrink-0"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </>

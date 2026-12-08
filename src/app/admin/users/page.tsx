@@ -18,8 +18,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Trash2,
+  ShieldAlert,
+  Eye,
 } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
+import { ActionMenu, type ActionMenuItem } from "@/components/ActionMenu";
 
 interface UserRow {
   id: string;
@@ -147,13 +151,43 @@ export default function AdminUsersTablePage() {
 
   async function quickAction(
     user: UserRow,
-    action: "SUSPEND" | "REACTIVATE" | "RESET_PASSWORD"
+    action:
+      | "SUSPEND"
+      | "REACTIVATE"
+      | "RESET_PASSWORD"
+      | "BAN"
+      | "DELETE_ACCOUNT"
+      | "TOGGLE_CONSERVATORSHIP"
   ) {
+    let reason: string | undefined;
+    let enable: boolean | undefined;
+
+    if (action === "BAN") {
+      const r = window.prompt(
+        `PERMANENT BAN & BLACKLIST for ${user.businessName || user.fullName} (${user.email}).\nEnter mandatory audit reason (min 4 chars):`
+      );
+      if (!r || r.trim().length < 4) return;
+      reason = r.trim();
+    } else if (action === "DELETE_ACCOUNT") {
+      const ok = window.confirm(
+        `Delete ${user.businessName || user.fullName}?\n\n• 0 financial records → Permanently Hard-Deleted.\n• ≥1 orders/payouts → Soft-Deleted & PII Anonymized (financial ledger preserved).`
+      );
+      if (!ok) return;
+      reason = "Super Admin requested account deletion";
+    } else if (action === "TOGGLE_CONSERVATORSHIP") {
+      const r = window.prompt(
+        `Activate Emergency Business Conservatorship for ${user.businessName || user.fullName}?\nThis locks out the owner and gives Super Admin exclusive control.\nEnter reason:`
+      );
+      if (!r || r.trim().length < 4) return;
+      reason = r.trim();
+      enable = true;
+    }
+
     setNotice(null);
     const res = await fetch(`/api/admin/users/${user.id}/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, reason, enable }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -168,7 +202,9 @@ export default function AdminUsersTablePage() {
     } else {
       setNotice({
         type: "ok",
-        text: `${action} completed for ${user.businessName || user.fullName}.`,
+        text:
+          data.message ||
+          `${action} completed for ${user.businessName || user.fullName}.`,
       });
     }
     loadUsers();
@@ -505,7 +541,7 @@ export default function AdminUsersTablePage() {
                       </td>
 
                       <td className="px-4 py-3.5 text-right">
-                        <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <Link
                             href={`/admin/users/${u.id}`}
                             className="inline-flex items-center gap-1 rounded-lg bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-white transition"
@@ -513,48 +549,74 @@ export default function AdminUsersTablePage() {
                             360°
                             <ArrowRight className="h-3 w-3" />
                           </Link>
-                          {canImpersonate && !isStaff && (
-                            <button
-                              onClick={() => {
-                                setImpTarget(u);
-                                setImpReason("");
-                                setImpError(null);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 transition cursor-pointer"
-                              title="Login As User"
-                            >
-                              <UserCheck className="h-3 w-3" />
-                              Login As
-                            </button>
-                          )}
-                          {isSuperAdmin && (
-                            <>
-                              <button
-                                onClick={() => quickAction(u, "RESET_PASSWORD")}
-                                className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 p-1.5 text-slate-600 cursor-pointer"
-                                title="Send / Force Password Reset"
-                              >
-                                <KeyRound className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                onClick={() =>
-                                  quickAction(u, u.isActive ? "SUSPEND" : "REACTIVATE")
-                                }
-                                className={`rounded-lg border p-1.5 cursor-pointer ${
-                                  u.isActive
-                                    ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                                    : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                }`}
-                                title={u.isActive ? "Suspend User" : "Reactivate User"}
-                              >
-                                {u.isActive ? (
-                                  <Ban className="h-3.5 w-3.5" />
-                                ) : (
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            </>
-                          )}
+                          <ActionMenu
+                            items={[
+                              {
+                                label: "View 360° Profile & History",
+                                icon: Eye,
+                                onClick: () => router.push(`/admin/users/${u.id}`),
+                              },
+                              ...(canImpersonate && !isStaff
+                                ? [
+                                    {
+                                      label: "Login As User (Support)",
+                                      icon: UserCheck,
+                                      onClick: () => {
+                                        setImpTarget(u);
+                                        setImpReason("");
+                                        setImpError(null);
+                                      },
+                                    } as ActionMenuItem,
+                                  ]
+                                : []),
+                              ...(isSuperAdmin
+                                ? ([
+                                    ...(!isStaff
+                                      ? [
+                                          {
+                                            label: "Take Full Business Control",
+                                            icon: ShieldAlert,
+                                            warning: true,
+                                            onClick: () =>
+                                              quickAction(u, "TOGGLE_CONSERVATORSHIP"),
+                                          },
+                                        ]
+                                      : []),
+                                    {
+                                      label: "Force Password Reset",
+                                      icon: KeyRound,
+                                      dividerBefore: true,
+                                      onClick: () => quickAction(u, "RESET_PASSWORD"),
+                                    },
+                                    {
+                                      label: u.isActive
+                                        ? "Suspend Account"
+                                        : "Reactivate Account",
+                                      icon: u.isActive ? Ban : CheckCircle2,
+                                      warning: u.isActive,
+                                      onClick: () =>
+                                        quickAction(
+                                          u,
+                                          u.isActive ? "SUSPEND" : "REACTIVATE"
+                                        ),
+                                    },
+                                    {
+                                      label: "Permanent Ban & Blacklist",
+                                      icon: Ban,
+                                      danger: true,
+                                      dividerBefore: true,
+                                      onClick: () => quickAction(u, "BAN"),
+                                    },
+                                    {
+                                      label: "Delete / Anonymize Account",
+                                      icon: Trash2,
+                                      danger: true,
+                                      onClick: () => quickAction(u, "DELETE_ACCOUNT"),
+                                    },
+                                  ] as ActionMenuItem[])
+                                : []),
+                            ]}
+                          />
                         </div>
                       </td>
                     </tr>

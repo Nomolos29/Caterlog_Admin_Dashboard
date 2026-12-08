@@ -73,3 +73,87 @@ export async function pingWhatsAppPhoneNumber(phoneId: string): Promise<{
     };
   }
 }
+
+/**
+ * Meta WhatsApp Business Cloud API — Block Users endpoint.
+ * Note: Meta only permits blocking users who messaged the business number in the last 24h.
+ */
+export async function blockWhatsAppUserOnMeta(params: {
+  phoneId: string;
+  userPhone: string;
+}): Promise<{ ok: boolean; configured: boolean; error?: string }> {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.META_SYSTEM_USER_TOKEN;
+  if (!token || !params.phoneId) {
+    return {
+      ok: false,
+      configured: false,
+      error: "Meta WhatsApp token or Phone Number ID not configured — enforced in Caterlog blocklist only.",
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(params.phoneId)}/block_users`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          block_users: [{ user: params.userPhone }],
+        }),
+      }
+    );
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        configured: true,
+        error: json?.error?.message || `Meta block_users failed (HTTP ${res.status})`,
+      };
+    }
+    return { ok: true, configured: true };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      error: err instanceof Error ? err.message : "Network error reaching Meta block_users",
+    };
+  }
+}
+
+export async function unblockWhatsAppUserOnMeta(params: {
+  phoneId: string;
+  userPhone: string;
+}): Promise<{ ok: boolean; configured: boolean; error?: string }> {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.META_SYSTEM_USER_TOKEN;
+  if (!token || !params.phoneId) {
+    return { ok: false, configured: false };
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(params.phoneId)}/block_users`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          block_users: [{ user: params.userPhone }],
+        }),
+      }
+    );
+    return { ok: res.ok, configured: true };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      error: err instanceof Error ? err.message : "Meta unblock error",
+    };
+  }
+}

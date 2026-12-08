@@ -13,6 +13,8 @@ const ROUTE_ROLE_MAP: Array<{ prefix: string; roles: Set<string> }> = [
   { prefix: "/admin/logistics", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
   { prefix: "/admin/catalog", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
   { prefix: "/admin/impersonated", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
+  { prefix: "/admin/safety", roles: new Set(["SUPER_ADMIN", "SUPPORT_AGENT"]) },
+  { prefix: "/admin/lifecycle", roles: new Set(["SUPER_ADMIN"]) },
   { prefix: "/admin/broadcasts", roles: new Set(["SUPER_ADMIN"]) },
 ];
 

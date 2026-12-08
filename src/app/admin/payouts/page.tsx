@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Landmark, Download, RefreshCw, Search, RotateCcw, PauseCircle, CheckCircle2, XCircle } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
+import { ActionMenu } from "@/components/ActionMenu";
 
 interface PayoutRow {
   id: string;
@@ -287,44 +288,41 @@ export default function PayoutsLedgerPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        {p.status !== "SETTLED" && p.status !== "CANCELLED" && (
-                          <>
-                            <button
-                              disabled={busyId === p.id}
-                              onClick={() => runAction(p.id, "RETRY_PAYOUT")}
-                              title="Retry Monnify Disbursement"
-                              className="rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 p-1.5 text-indigo-700 cursor-pointer disabled:opacity-50"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              disabled={busyId === p.id}
-                              onClick={() => runAction(p.id, "HOLD_PAYOUT")}
-                              title="Place Payout On Hold"
-                              className="rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 p-1.5 text-amber-700 cursor-pointer disabled:opacity-50"
-                            >
-                              <PauseCircle className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              disabled={busyId === p.id}
-                              onClick={() => runAction(p.id, "MARK_SETTLED")}
-                              title="Mark Manually Settled"
-                              className="rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 p-1.5 text-emerald-700 cursor-pointer disabled:opacity-50"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              disabled={busyId === p.id}
-                              onClick={() => runAction(p.id, "CANCEL_PAYOUT")}
-                              title="Cancel Payout"
-                              className="rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 p-1.5 text-rose-700 cursor-pointer disabled:opacity-50"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      {p.status !== "SETTLED" && p.status !== "CANCELLED" ? (
+                        <ActionMenu
+                          items={[
+                            {
+                              label: "Retry Monnify Disbursement",
+                              icon: RotateCcw,
+                              disabled: busyId === p.id,
+                              onClick: () => runAction(p.id, "RETRY_PAYOUT"),
+                            },
+                            {
+                              label: "Place Payout On Hold",
+                              icon: PauseCircle,
+                              warning: true,
+                              disabled: busyId === p.id,
+                              onClick: () => runAction(p.id, "HOLD_PAYOUT"),
+                            },
+                            {
+                              label: "Mark Manually Settled",
+                              icon: CheckCircle2,
+                              disabled: busyId === p.id,
+                              onClick: () => runAction(p.id, "MARK_SETTLED"),
+                            },
+                            {
+                              label: "Cancel Payout",
+                              icon: XCircle,
+                              danger: true,
+                              dividerBefore: true,
+                              disabled: busyId === p.id,
+                              onClick: () => runAction(p.id, "CANCEL_PAYOUT"),
+                            },
+                          ]}
+                        />
+                      ) : (
+                        <span className="text-[11px] text-slate-400">—</span>
+                      )}
                     </td>
                   </tr>
                 ))

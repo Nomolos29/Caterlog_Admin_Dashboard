@@ -318,5 +318,281 @@ export async function POST(
     });
   }
 
+  if (action === "BAN") {
+    if (target.legacyUserId && target.legacyUserId === auth.session.userId) {
+      return NextResponse.json(
+        { error: "Cannot ban your own Super Admin account" },
+        { status: 400 }
+      );
+    }
+
+    const reason = String(body.reason ?? "").trim();
+    if (reason.length < 4) {
+      return NextResponse.json(
+        { error: "A permanent ban reason (min 4 characters) is required" },
+        { status: 400 }
+      );
+    }
+
+    const vendor = target.vendorId
+      ? await prisma.vendor.findUnique({ where: { id: target.vendorId } })
+      : null;
+
+    if (target.accountUserId) {
+      await prisma.accountUser.update({
+        where: { id: target.accountUserId },
+        data: {
+          accountStatus: "BANNED",
+          bannedAt: new Date(),
+          banReason: reason,
+          lockedUntil: new Date("2099-01-01T00:00:00Z"),
+          updatedAt: new Date(),
+        },
+      });
+    }
+
+    if (vendor) {
+      await prisma.$transaction([
+        prisma.vendor.update({
+          where: { id: vendor.id },
+          data: {
+            storePaused: true,
+            whatsappStatus: "DISCONNECTED",
+            whatsappPhoneId: null,
+            updatedAt: new Date(),
+          },
+        }),
+        prisma.vendorAuthSession.updateMany({
+          where: { vendorId: vendor.id, revokedAt: null },
+          data: { revokedAt: new Date() },
+        }),
+        prisma.product.updateMany({
+          where: { vendorId: vendor.id },
+          data: { isActive: false, updatedAt: new Date() },
+        }),
+        prisma.marketBoostListing.updateMany({
+          where: { vendorId: vendor.id },
+          data: { isPublished: false, updatedAt: new Date() },
+        }),
+        prisma.resellerProductListing.updateMany({
+          where: { OR: [{ vendorId: vendor.id }, { resellerVendorId: vendor.id }] },
+          data: { isActive: false },
+        }),
+      ]);
+
+      await notifyVendor({
+        vendorId: vendor.id,
+        category: "SECURITY",
+        title: "Account Permanently Banned",
+        message: `Your Caterlog account and store have been permanently banned. Reason: ${reason}`,
+      });
+    }
+
+    if (target.legacyUserId) {
+      await prisma.user.update({
+        where: { id: target.legacyUserId },
+        data: { isActive: false },
+      });
+      await revokeAllUserSessions(target.legacyUserId);
+    }
+
+    // Add identifiers to PlatformBlacklist to block re-registration
+    await prisma.platformBlacklist.create({
+      data: {
+        email: target.email,
+        phone: target.phone,
+        kycIdentityHash: vendor?.kycIdentityHash ?? null,
+        cacNumber: vendor?.cacNumber ?? null,
+        bankAccountNum: vendor?.settlementAccountNum ?? null,
+        reason,
+        sourceUserId: target.id,
+        bannedById: auth.session.userId,
+      },
+    });
+
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: auditTargetUserId,
+      action: "USER_BANNED_PERMANENTLY",
+      reason,
+      ipAddress: auth.ipAddress,
+      metadata: {
+        source: target.source,
+        accountUserId: target.accountUserId,
+        vendorId: target.vendorId,
+        email: target.email,
+        blacklisted: true,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      message: "Account permanently banned, storefront/bot disabled, and identifiers blacklisted.",
+    });
+  }
+
+  if (action === "DELETE_ACCOUNT") {
+    if (target.legacyUserId && target.legacyUserId === auth.session.userId) {
+      return NextResponse.json(
+        { error: "Cannot delete your own Super Admin account" },
+        { status: 400 }
+      );
+    }
+
+    const reason = String(body.reason ?? "Admin account deletion").trim();
+
+    // Check for any financial records (CBN/FIRS retention rule: never hard-delete financial history)
+    let financialCount = 0;
+    if (target.vendorId) {
+      const [orderCount, payoutCount, invoiceCount] = await Promise.all([
+        prisma.order.count({ where: { vendorId: target.vendorId } }),
+        prisma.payoutWithdrawal.count({ where: { vendorId: target.vendorId } }),
+        prisma.subscriptionInvoice.count({ where: { vendorId: target.vendorId } }),
+      ]);
+      financialCount = orderCount + payoutCount + invoiceCount;
+    }
+
+    if (financialCount === 0 && target.source !== "LEGACY_USER") {
+      // Safe Hard Delete (0 financial records) — reclaims DB space
+      if (target.vendorId) {
+        await prisma.vendor.delete({ where: { id: target.vendorId } });
+      }
+      if (target.accountUserId) {
+        await prisma.accountUser.delete({ where: { id: target.accountUserId } });
+      }
+
+      await recordAuditLog({
+        adminId: auth.session.userId,
+        action: "USER_HARD_DELETED",
+        reason,
+        ipAddress: auth.ipAddress,
+        metadata: {
+          deletedEmail: target.email,
+          accountUserId: target.accountUserId,
+          vendorId: target.vendorId,
+          financialRecords: 0,
+        },
+      });
+
+      return NextResponse.json({
+        ok: true,
+        mode: "HARD_DELETED",
+        message: "Account had 0 financial records and was permanently hard-deleted to reclaim DB space.",
+      });
+    }
+
+    // Soft-Delete + PII Anonymization (preserves immutable financial/tax ledger)
+    const anonSuffix = crypto.randomBytes(4).toString("hex");
+    if (target.accountUserId) {
+      await prisma.accountUser.update({
+        where: { id: target.accountUserId },
+        data: {
+          email: `deleted_${anonSuffix}@anonymized.caterlog`,
+          fullName: "Deleted Account",
+          phone: null,
+          accountStatus: "DELETED",
+          deletedAt: new Date(),
+          lockedUntil: new Date("2099-01-01T00:00:00Z"),
+          updatedAt: new Date(),
+        },
+      });
+    }
+    if (target.vendorId) {
+      await prisma.$transaction([
+        prisma.vendor.update({
+          where: { id: target.vendorId },
+          data: {
+            storePaused: true,
+            whatsappPhone: null,
+            whatsappPhoneId: null,
+            whatsappStatus: "DISCONNECTED",
+            updatedAt: new Date(),
+          },
+        }),
+        prisma.chatMessage.deleteMany({ where: { vendorId: target.vendorId } }),
+        prisma.vendorAuthSession.deleteMany({ where: { vendorId: target.vendorId } }),
+        prisma.otpVerification.deleteMany({ where: { vendorId: target.vendorId } }),
+        prisma.product.updateMany({
+          where: { vendorId: target.vendorId },
+          data: { isActive: false, updatedAt: new Date() },
+        }),
+      ]);
+    }
+
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: auditTargetUserId,
+      action: "USER_SOFT_DELETED_ANONYMIZED",
+      reason,
+      ipAddress: auth.ipAddress,
+      metadata: {
+        originalEmail: target.email,
+        accountUserId: target.accountUserId,
+        vendorId: target.vendorId,
+        preservedFinancialRecords: financialCount,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      mode: "ANONYMIZED",
+      message: `Account had ${financialCount} financial record(s). PII was anonymized, chat/session logs purged, and immutable financial records preserved for compliance.`,
+    });
+  }
+
+  if (action === "TOGGLE_CONSERVATORSHIP") {
+    if (!target.vendorId) {
+      return NextResponse.json(
+        { error: "No linked business/vendor found for this account" },
+        { status: 400 }
+      );
+    }
+    const enable = Boolean(body.enable);
+    const reason = String(body.reason ?? "Emergency business conservatorship").trim();
+
+    await prisma.vendor.update({
+      where: { id: target.vendorId },
+      data: {
+        conservatorshipActive: enable,
+        conservatorshipReason: enable ? reason : null,
+        conservatorshipById: enable ? auth.session.userId : null,
+        updatedAt: new Date(),
+      },
+    });
+
+    if (enable && target.accountUserId) {
+      await prisma.accountUser.update({
+        where: { id: target.accountUserId },
+        data: { lockedUntil: new Date("2099-01-01T00:00:00Z"), updatedAt: new Date() },
+      });
+      await prisma.vendorAuthSession.updateMany({
+        where: { vendorId: target.vendorId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    } else if (!enable && target.accountUserId) {
+      await prisma.accountUser.update({
+        where: { id: target.accountUserId },
+        data: { lockedUntil: null, updatedAt: new Date() },
+      });
+    }
+
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: auditTargetUserId,
+      action: enable ? "BUSINESS_CONSERVATORSHIP_START" : "BUSINESS_CONSERVATORSHIP_END",
+      reason,
+      ipAddress: auth.ipAddress,
+      metadata: { vendorId: target.vendorId, accountUserId: target.accountUserId },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      conservatorshipActive: enable,
+      message: enable
+        ? "Conservatorship active: owner locked out and exclusive business control granted to Super Admin."
+        : "Conservatorship lifted and owner access restored.",
+    });
+  }
+
   return NextResponse.json({ error: "Unsupported action" }, { status: 400 });
 }

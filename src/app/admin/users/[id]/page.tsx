@@ -106,6 +106,19 @@ interface UserProfilePayload {
     createdAt: string;
     admin: { email: string; fullName: string };
   }>;
+  loginSessions?: Array<{
+    id: string;
+    ipAddress: string | null;
+    userAgent: string | null;
+    createdAt: string;
+    revokedAt: string | null;
+  }>;
+  commerceEvents?: Array<{
+    id: string;
+    eventType: string;
+    entityType: string;
+    createdAt: string;
+  }>;
 }
 
 export default function SingleUserProfilePage() {
@@ -571,31 +584,75 @@ export default function SingleUserProfilePage() {
         </DetailCard>
       </div>
 
-      {/* Audit Trail for this User */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
-        <div className="flex items-center gap-2 mb-4">
-          <History className="h-4 w-4 text-slate-500" />
-          <h2 className="text-base font-semibold text-slate-900">
-            Admin Actions on This User
-          </h2>
-        </div>
-        {auditLogs.length === 0 ? (
-          <p className="text-xs text-slate-500">No admin actions logged for this user yet.</p>
-        ) : (
-          <div className="divide-y divide-slate-100 text-xs">
-            {auditLogs.map((log) => (
-              <div key={log.id} className="py-2.5 flex items-center justify-between gap-4">
-                <div>
-                  <span className="font-mono font-semibold text-emerald-700">{log.action}</span>
-                  <span className="text-slate-500 ml-2">by {log.admin.email}</span>
-                </div>
-                <div className="text-slate-400">
-                  {new Date(log.createdAt).toLocaleString()} · {log.ipAddress ?? "—"}
-                </div>
-              </div>
-            ))}
+      {/* Unified Account History: Login Sessions, Commerce Activity & Admin Audit Trail */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+          <div className="flex items-center gap-2 mb-4">
+            <History className="h-4 w-4 text-sky-600" />
+            <h2 className="text-base font-semibold text-slate-900">
+              Account Login &amp; Activity History
+            </h2>
           </div>
-        )}
+          {!data.loginSessions?.length && !data.commerceEvents?.length ? (
+            <p className="text-xs text-slate-500">No session or commerce events recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs max-h-72 overflow-y-auto">
+              {(data.loginSessions ?? []).map((s) => (
+                <div key={s.id} className="py-2 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono font-semibold text-sky-700">LOGIN_SESSION</span>
+                    <span className="text-slate-500 ml-2">IP: {s.ipAddress ?? "—"}</span>
+                    {s.revokedAt && (
+                      <span className="ml-2 rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 text-[10px] font-bold">
+                        REVOKED
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-slate-400 whitespace-nowrap">
+                    {new Date(s.createdAt).toLocaleString()}
+                  </div>
+                </div>
+              ))}
+              {(data.commerceEvents ?? []).map((ev) => (
+                <div key={ev.id} className="py-2 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono font-semibold text-indigo-700">{ev.eventType}</span>
+                    <span className="text-slate-500 ml-2">({ev.entityType})</span>
+                  </div>
+                  <div className="text-slate-400 whitespace-nowrap">
+                    {new Date(ev.createdAt).toLocaleString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-xs">
+          <div className="flex items-center gap-2 mb-4">
+            <History className="h-4 w-4 text-emerald-600" />
+            <h2 className="text-base font-semibold text-slate-900">
+              Admin Actions on This User
+            </h2>
+          </div>
+          {auditLogs.length === 0 ? (
+            <p className="text-xs text-slate-500">No admin actions logged for this user yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs max-h-72 overflow-y-auto">
+              {auditLogs.map((log) => (
+                <div key={log.id} className="py-2.5 flex items-center justify-between gap-4">
+                  <div>
+                    <span className="font-mono font-semibold text-emerald-700">{log.action}</span>
+                    <span className="text-slate-500 ml-2">by {log.admin.email}</span>
+                  </div>
+                  <div className="text-slate-400 whitespace-nowrap">
+                    {new Date(log.createdAt).toLocaleString()} · {log.ipAddress ?? "—"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

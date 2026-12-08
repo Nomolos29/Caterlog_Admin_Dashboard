@@ -56,8 +56,9 @@ export async function GET(req: NextRequest) {
             take: 20,
             include: { Customer: { select: { name: true, whatsappPhone: true } } },
           },
-          ShippingZone: true,
-          Discount: true,
+          ShippingZone: { orderBy: { code: "asc" } },
+          Discount: { orderBy: { startsAt: "desc" } },
+          TeamMember: { orderBy: { invitedAt: "desc" } },
         },
       })
     : null;
@@ -91,6 +92,9 @@ export async function GET(req: NextRequest) {
             copilotIdleSeconds: vendor.copilotIdleSeconds,
             reservationTtlMinutes: vendor.reservationTtlMinutes,
             verificationStatus: vendor.verificationStatus,
+            storePaused: vendor.storePaused,
+            conservatorshipActive: vendor.conservatorshipActive,
+            conservatorshipReason: vendor.conservatorshipReason,
             products: vendor.Product.map((p) => ({
               id: p.id,
               skuCode: p.skuCode,
@@ -110,8 +114,23 @@ export async function GET(req: NextRequest) {
               customer: o.Customer,
               createdAt: o.createdAt,
             })),
-            shippingZones: vendor.ShippingZone,
-            discounts: vendor.Discount,
+            shippingZones: vendor.ShippingZone.map((z) => ({
+              id: z.id,
+              code: z.code,
+              name: z.name,
+              feeNaira: koboToNairaNumber(z.feeKobo),
+              estimatedDays: z.estimatedDays,
+              isActive: z.isActive,
+            })),
+            discounts: vendor.Discount.map((d) => ({
+              id: d.id,
+              code: d.code,
+              type: d.type,
+              value: Number(d.value),
+              usedCount: d.usedCount,
+              isActive: d.isActive,
+            })),
+            teamMembers: vendor.TeamMember,
           }
         : null,
     })
@@ -263,6 +282,83 @@ export async function PATCH(req: NextRequest) {
       metadata: { vendorId: target.vendorId, orderId, status },
     });
 
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === "TOGGLE_STORE_PAUSE") {
+    if (!target.vendorId) {
+      return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
+    }
+    const paused = Boolean(body.paused);
+    await prisma.vendor.update({
+      where: { id: target.vendorId },
+      data: { storePaused: paused, updatedAt: new Date() },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: target.legacyUserId,
+      action: paused ? "IMPERSONATED_STORE_PAUSED" : "IMPERSONATED_STORE_RESUMED",
+      ipAddress: auth.ipAddress,
+      metadata: { vendorId: target.vendorId, paused },
+    });
+    return NextResponse.json({ ok: true, storePaused: paused });
+  }
+
+  if (action === "TOGGLE_SHIPPING_ZONE") {
+    if (!target.vendorId) {
+      return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
+    }
+    const zoneId = String(body.zoneId ?? "");
+    const isActive = Boolean(body.isActive);
+    await prisma.shippingZone.updateMany({
+      where: { id: zoneId, vendorId: target.vendorId },
+      data: { isActive },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: target.legacyUserId,
+      action: "IMPERSONATED_SHIPPING_ZONE_UPDATED",
+      ipAddress: auth.ipAddress,
+      metadata: { vendorId: target.vendorId, zoneId, isActive },
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === "TOGGLE_DISCOUNT") {
+    if (!target.vendorId) {
+      return NextResponse.json({ error: "No linked vendor store" }, { status: 404 });
+    }
+    const discountId = String(body.discountId ?? "");
+    const isActive = Boolean(body.isActive);
+    await prisma.discount.updateMany({
+      where: { id: discountId, vendorId: target.vendorId },
+      data: { isActive },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: target.legacyUserId,
+      action: "IMPERSONATED_DISCOUNT_UPDATED",
+      ipAddress: auth.ipAddress,
+      metadata: { vendorId: target.vendorId, discountId, isActive },
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (action === "REMOVE_TEAM_MEMBER") {
+    if (!target.vendorId || auth.session.role !== "SUPER_ADMIN") {
+      return NextResponse.json({ error: "Super Admin required" }, { status: 403 });
+    }
+    const memberId = String(body.memberId ?? "");
+    await prisma.teamMember.deleteMany({
+      where: { id: memberId, vendorId: target.vendorId },
+    });
+    await recordAuditLog({
+      adminId: auth.session.userId,
+      targetUserId: target.legacyUserId,
+      action: "IMPERSONATED_TEAM_MEMBER_REMOVED",
+      ipAddress: auth.ipAddress,
+      metadata: { vendorId: target.vendorId, memberId },
+    });
     return NextResponse.json({ ok: true });
   }
 

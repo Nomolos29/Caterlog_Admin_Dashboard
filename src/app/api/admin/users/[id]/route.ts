@@ -49,6 +49,56 @@ export async function GET(
       vendorGmvNaira = koboToNairaNumber(sumKobo);
     }
 
+    // Build unified account history timeline (login sessions, commerce events, disputes, admin audit logs)
+    const [sessions, commerceEvents, disputes, rawAuditLogs] = await Promise.all([
+      vendor
+        ? prisma.vendorAuthSession.findMany({
+            where: { vendorId: vendor.id },
+            orderBy: { createdAt: "desc" },
+            take: 15,
+            select: {
+              id: true,
+              ipAddress: true,
+              userAgent: true,
+              createdAt: true,
+              revokedAt: true,
+              expiresAt: true,
+            },
+          })
+        : [],
+      vendor
+        ? prisma.commerceEvent.findMany({
+            where: { vendorId: vendor.id },
+            orderBy: { createdAt: "desc" },
+            take: 20,
+            select: { id: true, eventType: true, entityType: true, createdAt: true },
+          })
+        : [],
+      vendor
+        ? prisma.disputeCase.findMany({
+            where: { vendorId: vendor.id },
+            orderBy: { createdAt: "desc" },
+            take: 10,
+          })
+        : [],
+      prisma.adminAuditLog.findMany({
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        include: { admin: { select: { id: true, email: true, fullName: true } } },
+      }),
+    ]);
+
+    const matchingAuditLogs = rawAuditLogs
+      .filter((log) => {
+        const meta = (log.metadata ?? {}) as Record<string, unknown>;
+        return (
+          meta.accountUserId === accountUser.id ||
+          (vendor && meta.vendorId === vendor.id) ||
+          meta.email === accountUser.email
+        );
+      })
+      .slice(0, 20);
+
     const now = new Date();
     return NextResponse.json(
       serializeBigInt({
@@ -59,27 +109,39 @@ export async function GET(
           fullName: accountUser.fullName,
           businessName: vendor?.businessName ?? null,
           role: normalizeVendorRole(vendor?.role),
-          isActive: !(accountUser.lockedUntil && accountUser.lockedUntil > now),
+          accountStatus: accountUser.accountStatus,
+          lastActivityAt: accountUser.lastActivityAt ?? accountUser.lastLoginAt,
+          dormantAt: accountUser.dormantAt,
+          bannedAt: accountUser.bannedAt,
+          banReason: accountUser.banReason,
+          deletedAt: accountUser.deletedAt,
+          isActive:
+            accountUser.accountStatus !== "BANNED" &&
+            accountUser.accountStatus !== "DELETED" &&
+            !(accountUser.lockedUntil && accountUser.lockedUntil > now),
           isVerified:
             Boolean(accountUser.emailVerifiedAt) ||
             vendor?.verificationStatus === "VERIFIED",
           passwordStatus: accountUser.passwordHash ? "ENCRYPTED_SET" : "UNSET",
           lastLoginAt: accountUser.lastLoginAt,
-          lastLoginIp: null,
-          loginCount: accountUser.lastLoginAt ? 1 : 0,
+          lastLoginIp: sessions[0]?.ipAddress ?? null,
+          loginCount: Math.max(sessions.length, accountUser.lastLoginAt ? 1 : 0),
           failedLoginAttempts: accountUser.failedLoginAttempts,
           whatsappNumber: vendor?.whatsappPhone ?? accountUser.phone,
           whatsappPhoneId: vendor?.whatsappPhoneId ?? null,
           wabaId: vendor?.wabaId ?? null,
-          whatsappStatus: vendor?.whatsappPhoneId
-            ? "CONNECTED"
-            : vendor?.whatsappPhone
-            ? "PENDING_SETUP"
-            : "DISCONNECTED",
-          lastWebhookAt: null,
+          whatsappStatus:
+            vendor?.whatsappStatus ??
+            (vendor?.whatsappPhoneId
+              ? "CONNECTED"
+              : vendor?.whatsappPhone
+              ? "PENDING_SETUP"
+              : "DISCONNECTED"),
+          lastWebhookAt: vendor?.lastWebhookAt ?? null,
           monnifyAccountRef: vendor?.monnifySubAccountCode ?? null,
           kycStatus: vendor?.verificationStatus ?? "UNVERIFIED",
-          trustLevel: vendor?.verificationStatus === "VERIFIED" ? 1 : 0,
+          trustLevel:
+            vendor?.trustLevel ?? (vendor?.verificationStatus === "VERIFIED" ? 1 : 0),
           createdAt: accountUser.createdAt,
         },
         vendor: vendor
@@ -98,6 +160,9 @@ export async function GET(
               reservationTtlMinutes: vendor.reservationTtlMinutes,
               verificationStatus: vendor.verificationStatus,
               verifiedAt: vendor.verifiedAt,
+              storePaused: vendor.storePaused,
+              conservatorshipActive: vendor.conservatorshipActive,
+              conservatorshipReason: vendor.conservatorshipReason,
               settlementBankName: vendor.settlementBankName,
               settlementBankCode: vendor.settlementBankCode,
               settlementAccountNum: vendor.settlementAccountNum,
@@ -115,7 +180,10 @@ export async function GET(
           amountNaira: koboToNairaNumber(p.amountKobo),
           netAmountNaira: koboToNairaNumber(p.netAmountKobo),
         })),
-        auditLogs: [],
+        auditLogs: matchingAuditLogs,
+        loginSessions: sessions,
+        commerceEvents,
+        disputes,
       })
     );
   }
